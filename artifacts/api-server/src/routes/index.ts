@@ -10,6 +10,8 @@ import compareRouter from "./compare";
 import leaderboardRouter from "./leaderboard";
 import sharesRouter from "./shares";
 
+import assistantRouter from "./assistant";
+
 const router: IRouter = Router();
 
 router.use(healthRouter);
@@ -22,5 +24,6 @@ router.use(connectionsRouter);
 router.use(compareRouter);
 router.use(leaderboardRouter);
 router.use(sharesRouter);
+router.use(assistantRouter);
 
 export default router;

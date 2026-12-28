@@ -7,6 +7,9 @@
  */
 
 export * from "./aggregateStatsResponse";
+export * from "./assistantChatRequest";
+export * from "./assistantChatRequestMessagesItem";
+export * from "./assistantChatRequestMessagesItemRole";
 export * from "./compareResponse";
 export * from "./compareUserData";
 export * from "./connectionOtherUser";

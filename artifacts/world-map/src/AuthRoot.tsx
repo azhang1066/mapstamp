@@ -15,6 +15,7 @@ import { publishableKeyFromHost } from "@clerk/react/internal";
 import { shadcn } from "@clerk/themes";
 import { Switch, Route, useLocation, Router as WouterRouter } from "wouter";
 import App from "./App";
+import ChatWidget from "./ChatWidget";
 import type { AuthUser } from "./auth-types";
 import NotFound from "./pages/not-found";
 
@@ -1126,6 +1127,14 @@ function CompareRoute({ username }: { username: string }) {
   return <Suspense fallback={loading}><CompareView key={`${user.id}:${username}`} username={username} /></Suspense>;
 }
 
+function TravelAssistant() {
+  const { isLoaded, isSignedIn, user } = useUser();
+  const [location] = useLocation();
+  if (!isLoaded || !(location === "/" || location.startsWith("/compare/"))) return null;
+  // Keyed by account so one traveler's chat is never shown to another.
+  return <ChatWidget key={user?.id ?? "guest"} signedIn={!!isSignedIn} />;
+}
+
 function ClerkProviderWithRoutes() {
   return (
     <ClerkProvider
@@ -1143,6 +1152,7 @@ function ClerkProviderWithRoutes() {
         <Route path="/" component={AppWithSync} />
         <Route component={NotFound} />
       </Switch>
+      <TravelAssistant />
     </ClerkProvider>
   );
 }

@@ -8,6 +8,30 @@
 import * as zod from "zod";
 
 /**
+ * @summary Ask the travel assistant (streams server-sent events)
+ */
+export const askAssistantBodyMessagesItemContentMax = 8000;
+
+export const askAssistantBodyMessagesMax = 20;
+
+export const AskAssistantBody = zod.object({
+  messages: zod
+    .array(
+      zod.object({
+        role: zod.enum(["user", "assistant"]),
+        content: zod
+          .string()
+          .min(1)
+          .max(askAssistantBodyMessagesItemContentMax),
+      }),
+    )
+    .min(1)
+    .max(askAssistantBodyMessagesMax),
+});
+
+export const AskAssistantResponse = zod.unknown();
+
+/**
  * Returns server health status
  * @summary Health check
  */

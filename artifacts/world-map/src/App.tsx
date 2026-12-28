@@ -4037,7 +4037,7 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
       {/* Toast notification */}
       {toast && (
         <div
-          className={`fixed bottom-6 right-6 z-50 max-w-sm px-4 py-3 rounded-xl shadow-2xl text-sm font-medium flex items-start gap-3 transition-all animate-fade-in ${
+          className={`fixed bottom-24 right-4 z-50 max-w-sm px-4 py-3 rounded-xl shadow-2xl text-sm font-medium flex items-start gap-3 transition-all animate-fade-in ${
             toast.kind === "success"
               ? "bg-emerald-800 border border-emerald-600 text-emerald-50"
               : "bg-amber-800 border border-amber-600 text-amber-50"

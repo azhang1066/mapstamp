@@ -5,6 +5,31 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export type AssistantChatRequestMessagesItemRole =
+  (typeof AssistantChatRequestMessagesItemRole)[keyof typeof AssistantChatRequestMessagesItemRole];
+
+export const AssistantChatRequestMessagesItemRole = {
+  user: "user",
+  assistant: "assistant",
+} as const;
+
+export type AssistantChatRequestMessagesItem = {
+  role: AssistantChatRequestMessagesItemRole;
+  /**
+   * @minLength 1
+   * @maxLength 8000
+   */
+  content: string;
+};
+
+export interface AssistantChatRequest {
+  /**
+   * @minItems 1
+   * @maxItems 20
+   */
+  messages: AssistantChatRequestMessagesItem[];
+}
+
 export interface HealthStatus {
   status: string;
 }

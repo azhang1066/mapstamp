@@ -174,6 +174,9 @@ importers:
       '@workspace/db':
         specifier: workspace:*
         version: link:../../lib/db
+      '@workspace/integrations-openai-ai-server':
+        specifier: workspace:*
+        version: link:../../lib/integrations-openai-ai-server
       cors:
         specifier: ^2.8.6
         version: 2.8.6
@@ -678,6 +681,16 @@ importers:
       tsx:
         specifier: 'catalog:'
         version: 4.21.0
+
+  lib/integrations-openai-ai-server:
+    dependencies:
+      openai:
+        specifier: 7.82.1
+        version: 7.82.1(google-auth-library@11.3.1)(undici@7.30.1)(zod@4.6.7)
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 25.9.9
 
   scripts:
     devDependencies:
@@ -3298,6 +3311,33 @@ packages:
 
   once@1.4.0:
     resolution: {integrity: sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==}
+
+  openai@7.82.1:
+    resolution: {integrity: sha512-wp8iUrN4FgrT591fiB1LRBJ8DA30R3cO2CfCpBoARePYtbtVz4u3jTTqY7q5FRdC2w/ZK8fpRPDBn2ZhjfOEtA==}
+    engines: {node: '>=22.0.0'}
+    peerDependencies:
+      '@aws-sdk/credential-provider-node': '>=3.972.0 <4'
+      '@smithy/hash-node': '>=4.3.0 <5'
+      '@smithy/signature-v4': '>=5.4.0 <6'
+      google-auth-library: '>=9.15.1 <12'
+      undici: '>=5 <9'
+      ws: ^8.21.0
+      zod: ^3.25 || ^4.0
+    peerDependenciesMeta:
+      '@aws-sdk/credential-provider-node':
+        optional: true
+      '@smithy/hash-node':
+        optional: true
+      '@smithy/signature-v4':
+        optional: true
+      google-auth-library:
+        optional: true
+      undici:
+        optional: true
+      ws:
+        optional: true
+      zod:
+        optional: true
 
   orval@8.44.0:
     resolution: {integrity: sha512-JqX774pjVGQUGDgtIvwAR82/j9Aet+phkb9Q8YsL18+UARgyzlXxJb8JyiV1Xpt5q55jZdbBOkJmn21/8sBqyQ==}
@@ -6566,6 +6606,12 @@ snapshots:
   once@1.4.0:
     dependencies:
       wrappy: 1.0.2
+
+  openai@7.82.1(google-auth-library@11.3.1)(undici@7.30.1)(zod@4.6.7):
+    optionalDependencies:
+      google-auth-library: 11.3.1
+      undici: 7.30.1
+      zod: 4.6.7
 
   orval@8.44.0(@tanstack/react-query@5.104.5(@types/react@19.3.0)(react@19.1.10))(prettier@3.9.10)(swr@2.3.4(react@19.1.10))(typescript@5.9.3)(zod@4.6.7):
     dependencies:

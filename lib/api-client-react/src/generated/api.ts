@@ -23,6 +23,7 @@ import type {
 
 import type {
   AggregateStatsResponse,
+  AssistantChatRequest,
   CompareResponse,
   ConnectionRecord,
   ConnectionsResponse,
@@ -76,6 +77,121 @@ const withQueryKey = <T extends object, K>(
     });
   }
   return result;
+};
+
+export const getAskAssistantUrl = () => {
+  return `/api/assistant/chat`;
+};
+
+/**
+ * @summary Ask the travel assistant (streams server-sent events)
+ */
+export const askAssistant = async (
+  assistantChatRequest: AssistantChatRequest,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<string> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return customFetch<string>(getAskAssistantUrl(), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(assistantChatRequest),
+  });
+};
+
+export const getAskAssistantMutationKey = () => ["askAssistant"] as const;
+
+export const getAskAssistantMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof askAssistant>>,
+    TError,
+    AskAssistantMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof askAssistant>>,
+  TError,
+  AskAssistantMutationVariables,
+  TContext
+> => {
+  const mutationKey = getAskAssistantMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof askAssistant>>,
+    AskAssistantMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return askAssistant(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type AskAssistantMutationResult = NonNullable<
+  Awaited<ReturnType<typeof askAssistant>>
+>;
+export type AskAssistantMutationBody = BodyType<AssistantChatRequest>;
+export type AskAssistantMutationError = ErrorType<void>;
+export type AskAssistantMutationVariables = {
+  data: BodyType<AssistantChatRequest>;
+};
+
+/**
+ * @summary Ask the travel assistant (streams server-sent events)
+ */
+export const useAskAssistant = <TError = ErrorType<void>, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof askAssistant>>,
+      TError,
+      AskAssistantMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof askAssistant>>,
+  TError,
+  AskAssistantMutationVariables,
+  TContext
+> => {
+  return useMutation(getAskAssistantMutationOptions(options), queryClient);
 };
 
 export const getHealthCheckUrl = () => {

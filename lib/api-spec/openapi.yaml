@@ -17,6 +17,30 @@ tags:
   - name: stats
     description: Cross-user aggregate statistics (no auth required).
 paths:
+  /assistant/chat:
+    post:
+      operationId: askAssistant
+      tags: [assistant]
+      summary: Ask the travel assistant (streams server-sent events)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssistantChatRequest"
+      responses:
+        "200":
+          description: Server-sent events carrying content, done, or error
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          description: Invalid request
+        "401":
+          description: Not signed in
+        "429":
+          description: Too many questions
   /healthz:
     get:
       operationId: healthCheck
@@ -654,6 +678,25 @@ paths:
                 $ref: '#/components/schemas/ErrorEnvelope'
 components:
   schemas:
+    AssistantChatRequest:
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required: [role, content]
+            properties:
+              role:
+                type: string
+                enum: [user, assistant]
+              content:
+                type: string
+                minLength: 1
+                maxLength: 8000
     HealthStatus:
       type: object
       properties:

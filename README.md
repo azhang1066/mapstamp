@@ -14,6 +14,7 @@ Explore countries, U.S. states, Canadian provinces, and Travelers’ Century Clu
 - **Compare Maps:** overlay your travel data with one accepted connection, with separate colors and patterns, layer visibility, opacity controls, and a World Map/TCC toggle.
 - **Comparison insights:** see shared destinations, unique visits, bucket-list overlap, regional breakdowns, timelines, and a similarity score.
 - **Import and export:** transfer travel records and download map images.
+- **Travel assistant:** a chat button where signed-in users can ask about travel or how to use the site. It cannot see saved travel data.
 - **Public map snapshots:** share a read-only snapshot with a social preview.
 
 ## Using the website
@@ -101,6 +102,7 @@ Provide environment variables through the environment’s secret/configuration f
 | `CLERK_PUBLISHABLE_KEY` | Server Clerk configuration |
 | `VITE_CLERK_PUBLISHABLE_KEY` | Browser Clerk configuration |
 | `VITE_CLERK_PROXY_URL` | Optional browser Clerk proxy URL |
+| `AI_INTEGRATIONS_OPENAI_BASE_URL`, `AI_INTEGRATIONS_OPENAI_API_KEY` | Travel assistant access, set by Replit AI Integrations; the API will not start without them |
 | `PRIVATE_OBJECT_DIR` | Private photo storage directory |
 | `PUBLIC_OBJECT_SEARCH_PATHS` | Public storage search paths, when those helpers are used |
 | `PORT` | Port for each individual service |

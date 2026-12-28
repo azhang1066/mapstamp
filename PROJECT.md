@@ -82,6 +82,10 @@ Controls include visibility and opacity per traveler, both-only and bucket-list 
 
 **Privacy boundary:** the compare route is outside `AppWithSync`, so it never mounts the editable map, hydrates its browser storage, or triggers a map-data save. Pending edits are saved by the main map before navigating away. Friend data is kept in account-scoped React Query cache, not `localStorage`; the cache is discarded when the view unmounts, and the view is remounted on an account change. Connections and comparison data refetch on mount/focus and every 30 seconds while active. Authorization or fetch failures stop displaying the comparison. No friend notes, photos, favorites, storage keys, or JSONB map payload are returned or rendered.
 
+### Travel assistant
+
+`ChatWidget.tsx` adds a bottom-right chat on the map and comparison views. It streams answers from `POST /api/assistant/chat` (Clerk required, 20 questions per 5 minutes per user per server instance) using `gpt-6.1-sol` through Replit AI Integrations. History is held in memory only, and no saved travel data is sent to the model.
+
 ### Backend
 
 `artifacts/api-server/src/index.ts` starts the Express server. `src/app.ts` configures Pino HTTP logging, Clerk middleware/proxying, credentialed CORS, JSON/url-encoded parsing, and mounts all routes beneath `/api`.

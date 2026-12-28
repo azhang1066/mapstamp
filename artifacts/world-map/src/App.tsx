@@ -2633,7 +2633,7 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
       )}
 
       <header className="flex items-center gap-4 px-6 py-4 border-b border-slate-800 bg-slate-900/80 backdrop-blur-sm flex-wrap relative z-10">
-        <div className="shrink-0">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-white">World Map</h1>
           <p className="text-sm text-slate-400 mt-0.5">
             {mapMode === "tcc"

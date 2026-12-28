@@ -10,11 +10,18 @@ import * as zod from "zod";
 /**
  * @summary Ask the travel assistant (streams server-sent events)
  */
+export const askAssistantBodyTravelDataMax = 60000;
+
 export const askAssistantBodyMessagesItemContentMax = 8000;
 
 export const askAssistantBodyMessagesMax = 20;
 
 export const AskAssistantBody = zod.object({
+  travelData: zod
+    .string()
+    .max(askAssistantBodyTravelDataMax)
+    .optional()
+    .describe("Plain-text summary of the caller's own saved travel"),
   messages: zod
     .array(
       zod.object({

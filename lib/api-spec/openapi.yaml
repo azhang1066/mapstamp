@@ -682,6 +682,10 @@ components:
       type: object
       required: [messages]
       properties:
+        travelData:
+          type: string
+          maxLength: 60000
+          description: Plain-text summary of the caller's own saved travel
         messages:
           type: array
           minItems: 1

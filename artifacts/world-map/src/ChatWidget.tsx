@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { MessageCircle, Send, X } from "lucide-react";
 
+import { summarizeTravel } from "./travelSummary";
+
 interface Message {
   role: "user" | "assistant";
   content: string;
@@ -37,11 +39,17 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
     abort.current = controller;
     let answer = "";
     try {
+      // Re-read saved data for every question so answers reflect recent changes.
+      // If it fails, still ask; the assistant is told the data is unavailable.
+      const travelData = await fetch(`${base}/api/map-data`, { credentials: "include", cache: "no-store", signal: controller.signal })
+        .then(async (r) => (r.ok ? summarizeTravel((await r.json()).data) : undefined))
+        .catch(() => undefined);
       const response = await fetch(`${base}/api/assistant/chat`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          travelData,
           messages: history.slice(-10).map((m) => ({ ...m, content: m.content.slice(0, 8000) })),
         }),
         signal: controller.signal,
@@ -98,7 +106,7 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
           <div aria-live="polite" aria-busy={busy} className="flex-1 space-y-3 overflow-y-auto p-4 text-sm">
             <p className="text-slate-400">
               {signedIn
-                ? "Ask about travel or how to use this site. I can't see your saved travel data."
+                ? "Ask about your travels or how to use this site. I can read your saved places, years and visit counts, but not notes or photos."
                 : "Sign in to ask the travel assistant a question."}
             </p>
             {messages.map((m, i) => (

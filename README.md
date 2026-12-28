@@ -14,7 +14,7 @@ Explore countries, U.S. states, Canadian provinces, and Travelers’ Century Clu
 - **Compare Maps:** overlay your travel data with one accepted connection, with separate colors and patterns, layer visibility, opacity controls, and a World Map/TCC toggle.
 - **Comparison insights:** see shared destinations, unique visits, bucket-list overlap, regional breakdowns, timelines, and a similarity score.
 - **Import and export:** transfer travel records and download map images.
-- **Travel assistant:** a chat button where signed-in users can ask about travel or how to use the site. It cannot see saved travel data.
+- **Travel assistant:** a chat button where signed-in users can ask about travel or how to use the site. It can read your saved places, bucket list, visit years and counts, but not notes or photos.
 - **Public map snapshots:** share a read-only snapshot with a social preview.
 
 ## Using the website

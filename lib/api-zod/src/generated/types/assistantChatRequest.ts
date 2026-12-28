@@ -9,6 +9,11 @@ import type { AssistantChatRequestMessagesItem } from "./assistantChatRequestMes
 
 export interface AssistantChatRequest {
   /**
+   * Plain-text summary of the caller's own saved travel
+   * @maxLength 60000
+   */
+  travelData?: string;
+  /**
    * @minItems 1
    * @maxItems 20
    */

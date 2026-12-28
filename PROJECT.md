@@ -84,7 +84,7 @@ Controls include visibility and opacity per traveler, both-only and bucket-list 
 
 ### Travel assistant
 
-`ChatWidget.tsx` adds a bottom-right chat on the map and comparison views. It streams answers from `POST /api/assistant/chat` (Clerk required, 20 questions per 5 minutes per user per server instance) using `gpt-6.1-sol` through Replit AI Integrations. History is held in memory only, and no saved travel data is sent to the model.
+`ChatWidget.tsx` adds a bottom-right chat on the map and comparison views. It streams answers from `POST /api/assistant/chat` (Clerk required, 20 questions per 5 minutes per user per server instance) using `gpt-6.1-sol` through Replit AI Integrations. History is held in memory only. For each question the browser reads the caller's saved map data and sends a summary (visited, bucket list, visit years and counts; never notes or photos) to the model.
 
 ### Backend
 

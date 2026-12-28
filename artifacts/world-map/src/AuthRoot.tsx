@@ -573,6 +573,10 @@ async function migrateLocalStoragePhotos(
             signal,
           });
           if (!resp.ok) { allOk = false; }
+          else if (canContinue()) {
+            photo.base64 = "";
+            localStorage.setItem(key, JSON.stringify(photos));
+          }
         } catch {
           if (!canContinue()) return;
           allOk = false;
@@ -848,6 +852,12 @@ function AppWithSync() {
       setProfileName(null);
     }
 
+    // Requested alongside the map data. Failure is non-fatal: let the user into
+    // the app and retry the username prompt on the next load.
+    const profileRequest = fetch(`${basePath}/api/profile/me`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() as Promise<{ username: string; usernameSet: boolean }> : null))
+      .catch(() => null);
+
     fetch(`${basePath}/api/map-data`, { credentials: "include" })
       .then(async (r) => {
         if (!r.ok) {
@@ -859,35 +869,23 @@ function AppWithSync() {
         if (cancelled) return;
         if (envelope?.data) applyServerDataToLocalStorage(envelope.data);
         setProfileName(localStorage.getItem("wm_profile_name") || null);
-        // Migrate any legacy localStorage photos to backend storage (runs once per key).
-        await migrateLocalStoragePhotosForUser(
+
+        // Check whether the user still has an auto-generated placeholder username.
+        const profile = await profileRequest;
+        if (cancelled) return;
+        if (profile && !profile.usernameSet) {
+          setPlaceholderUsername(profile.username);
+          setNeedsUsername(true);
+        }
+        setHydratedUserId(userId);
+
+        // Upload legacy localStorage photos in the background (once per key).
+        // The effect cleanup still aborts it on sign-out or account change.
+        void migrateLocalStoragePhotosForUser(
           basePath,
           userId,
           photoMigrationController.signal,
         ).catch(() => {});
-
-        if (cancelled) return;
-        // Check whether the user still has an auto-generated placeholder username.
-        // Failure is non-fatal — let the user into the app rather than hard-blocking.
-        try {
-          const profileRes = await fetch(`${basePath}/api/profile/me`, {
-            credentials: "include",
-          });
-          if (profileRes.ok) {
-            const profile = await profileRes.json() as {
-              username: string;
-              usernameSet: boolean;
-            };
-            if (!profile.usernameSet) {
-              setPlaceholderUsername(profile.username);
-              setNeedsUsername(true);
-            }
-          }
-        } catch {
-          // Network/server error — skip the prompt this session, retry next load.
-        }
-
-        if (!cancelled) setHydratedUserId(userId);
       })
       .catch(() => {
         if (!cancelled) {

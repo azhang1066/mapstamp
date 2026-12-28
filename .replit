@@ -69,3 +69,11 @@ defaultBucketID = "replit-objstore-14970148-5033-4931-9c0f-4f7dcc948976"
 [nix]
 channel = "stable-25_05"
 packages = ["glib", "nspr", "nss", "atk", "at-spi2-atk", "at-spi2-core", "dbus", "xorg.libX11", "xorg.libXcomposite", "xorg.libXdamage", "xorg.libXext", "xorg.libXfixes", "xorg.libXrandr", "mesa", "xorg.libxcb", "libxkbcommon", "alsa-lib", "libgbm"]
+
+[userenv]
+
+[userenv.shared]
+GIT_AUTHOR_EMAIL = "azhang1066@gmail.com"
+GIT_COMMITTER_EMAIL = "azhang1066@gmail.com"
+GIT_AUTHOR_NAME = "azhang1066"
+GIT_COMMITTER_NAME = "azhang1066"

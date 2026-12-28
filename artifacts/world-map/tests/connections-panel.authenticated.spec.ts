@@ -103,7 +103,7 @@ test("loads Connections only from the signed-in account menu and opens Pending",
   await expect(
     page.getByRole("heading", { name: "Connections", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Pending", exact: true }).click();
+  await page.getByRole("tab", { name: "Pending", exact: true }).click();
   await expect(page.getByText("No pending requests.")).toBeVisible();
   expect(panelModuleRequests).toHaveLength(1);
   expect(connectionRequests).toEqual(["GET"]);
@@ -202,7 +202,7 @@ test("requester can cancel an outgoing pending request via the Search tab", asyn
   await expect(page.getByRole("button", { name: "Connect" })).toBeVisible();
 
   // Switch to Pending tab — no outgoing requests should remain.
-  await page.getByRole("button", { name: "Pending", exact: true }).click();
+  await page.getByRole("tab", { name: "Pending", exact: true }).click();
   await expect(page.getByText("No pending requests.")).toBeVisible();
 
   // ── Verify the cancellation is also visible to the second traveler ───────
@@ -215,7 +215,7 @@ test("requester can cancel an outgoing pending request via the Search tab", asyn
   await expect(page.getByTestId("map-canvas")).toBeVisible();
 
   await openConnectionsPanel(page);
-  await page.getByRole("button", { name: "Pending", exact: true }).click();
+  await page.getByRole("tab", { name: "Pending", exact: true }).click();
   await expect(page.getByText("No pending requests.")).toBeVisible();
 
   // Restore first traveler session for any tests that follow.
@@ -347,7 +347,7 @@ test("second traveler can accept a connection request sent by the first traveler
   await openConnectionsPanel(page);
   // The Pending badge changes the button's accessible name to "Pending 1" when
   // there is one incoming request; use a partial match instead of exact:true.
-  await page.getByRole("button", { name: /^Pending/ }).click();
+  await page.getByRole("tab", { name: /^Pending/ }).click();
 
   // The Pending tab must show the incoming request from the first traveler
   await expect(page.getByText(`@${FIRST_TRAVELER_USERNAME}`)).toBeVisible();
@@ -359,7 +359,7 @@ test("second traveler can accept a connection request sent by the first traveler
   // ── Verify accepted state in the Connections tab for the second traveler ─────
   // After accepting, React Query invalidates the list; the Connections tab
   // now shows the newly-accepted connection.
-  await page.getByRole("button", { name: /^Connections/ }).last().click();
+  await page.getByTestId("connections-tab-connections").click();
   await expect(page.getByText(`@${FIRST_TRAVELER_USERNAME}`)).toBeVisible();
 
   // ── Verify accepted state from the first traveler's perspective ───────────────
@@ -370,7 +370,7 @@ test("second traveler can accept a connection request sent by the first traveler
   await expect(page.getByTestId("map-canvas")).toBeVisible();
 
   await openConnectionsPanel(page);
-  await page.getByRole("button", { name: /^Connections/ }).last().click();
+  await page.getByTestId("connections-tab-connections").click();
   await expect(page.getByText(`@${SECOND_TRAVELER_USERNAME}`)).toBeVisible();
 });
 
@@ -412,7 +412,7 @@ test("second traveler can decline a connection request sent by the first travele
   await openConnectionsPanel(page);
   // Partial match for "Pending" because the badge changes the accessible name
   // to "Pending 1" when there is one incoming request.
-  await page.getByRole("button", { name: /^Pending/ }).click();
+  await page.getByRole("tab", { name: /^Pending/ }).click();
 
   // The Pending tab must show the incoming request from the first traveler
   await expect(page.getByText(`@${FIRST_TRAVELER_USERNAME}`)).toBeVisible();
@@ -432,7 +432,7 @@ test("second traveler can decline a connection request sent by the first travele
   await expect(page.getByTestId("map-canvas")).toBeVisible();
 
   await openConnectionsPanel(page);
-  await page.getByRole("button", { name: /^Pending/ }).click();
+  await page.getByRole("tab", { name: /^Pending/ }).click();
   await expect(page.getByText("No pending requests.")).toBeVisible();
 });
 

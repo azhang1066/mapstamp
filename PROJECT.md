@@ -96,8 +96,8 @@ API route modules use Clerk's `getAuth(req)` to obtain the caller where required
 
 - The frontend uses same-origin `/api/...` requests. Generated API hooks use `@workspace/api-client-react`; some map/profile/photo synchronization is implemented with direct `fetch`.
 - Authenticated travel data is local-first: the map writes browser state immediately, then sends a debounced `PUT /api/map-data` after relevant changes.
-- On authenticated startup, `AuthRoot` loads `/api/map-data` and `/api/profile/me`, handles legacy local photo migration, and blocks the editable map until cloud hydration succeeds. Account changes clear account-scoped local travel data to prevent cross-user leakage.
-- Sharing creates a persisted snapshot with `POST /api/shares`; `/s/:id` returns crawler-readable HTML and an SVG preview, then hands off to the React app, which fetches `/api/shares/:id`. The URL contains only an opaque share ID; the snapshot may include travel notes but never photos, visit years, or private profile data.
+- On authenticated startup, `AuthRoot` loads `/api/map-data` and `/api/profile/me`, in parallel and blocks the editable map until cloud hydration succeeds; legacy local photos then upload in the background. Account changes clear account-scoped local travel data to prevent cross-user leakage.
+- Sharing creates a persisted snapshot with `POST /api/shares`; `/s/:id` returns crawler-readable HTML and an SVG preview, then hands off to the React app, which fetches `/api/shares/:id`. The URL contains only an opaque share ID; the snapshot may include travel notes but never photos, visit years, or private profile data. The Share dialog snapshots the map once when opened and creates one link per opening.
 - Clerk provides browser identity; the API validates the Clerk session for protected routes.
 - There are no WebSocket or background-worker implementations in the application source.
 
@@ -138,7 +138,7 @@ All routes below are mounted below `/api`.
 | `POST` | `/photos` | Clerk | Uploads a JPEG, PNG, or WebP photo and persists metadata. The route expects multipart form data. |
 | `PATCH` | `/photos/:id` | Clerk, owner | Updates a photo caption. |
 | `DELETE` | `/photos/:id` | Clerk, owner | Deletes a photo record and attempts to delete its stored object. |
-| `GET` | `/photos/:id/content` | Clerk, owner | Streams a private photo's content. |
+| `GET` | `/photos/:id/content` | Clerk, owner | Streams a private photo's content; cached by the owner's browser for a year (`private, immutable`), so a deleted photo can linger in that cache. |
 | `GET` | `/profile/me` | Clerk | Returns or provisions the caller's profile and generated username. |
 | `PUT` | `/profile/username` | Clerk | Validates and sets the caller's username; returns conflict for an existing username. |
 | `GET` | `/users/search?q=` | Clerk | Prefix-searches usernames and display names, case-insensitively; excludes the caller and returns no travel data. |

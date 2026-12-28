@@ -287,8 +287,10 @@ router.get("/photos/:id/content", async (req: Request, res: Response) => {
       return;
     }
 
-    const objectFile = await objectStorage.getObjectEntityFile(row.storageKey);
-    const response = await objectStorage.downloadObject(objectFile, 3600);
+    // Ownership was checked above. A photo ID's bytes never change, so the
+    // owner's browser may keep them (even after deletion, until evicted).
+    const objectFile = objectStorage.getObjectEntityHandle(row.storageKey);
+    const response = await objectStorage.downloadObject(objectFile);
 
     res.status(response.status);
     response.headers.forEach((value, key) => res.setHeader(key, value));

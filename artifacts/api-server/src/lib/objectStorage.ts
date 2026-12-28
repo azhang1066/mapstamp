@@ -4,7 +4,6 @@ import { File, Storage } from '@google-cloud/storage';
 
 import {
   canAccessObject,
-  getObjectAclPolicy,
   ObjectAclPolicy,
   ObjectPermission,
   setObjectAclPolicy,
@@ -88,13 +87,18 @@ export class ObjectStorageService {
     return null;
   }
 
+  /**
+   * Streams an object with a single metadata request. Responses are private and
+   * immutable, so callers must check ownership first and never overwrite a key.
+   */
   async downloadObject(
     file: File,
-    cacheTtlSec: number = 3600,
+    cacheTtlSec: number = 31_536_000,
   ): Promise<Response> {
-    const [metadata] = await file.getMetadata();
-    const aclPolicy = await getObjectAclPolicy(file);
-    const isPublic = aclPolicy?.visibility === 'public';
+    const [metadata] = await file.getMetadata().catch((err: { code?: number }) => {
+      if (err?.code === 404) throw new ObjectNotFoundError();
+      throw err;
+    });
 
     const nodeStream = file.createReadStream();
     const webStream = Readable.toWeb(nodeStream) as ReadableStream;
@@ -102,7 +106,7 @@ export class ObjectStorageService {
     const headers: Record<string, string> = {
       'Content-Type':
         (metadata.contentType as string) || 'application/octet-stream',
-      'Cache-Control': `${isPublic ? 'public' : 'private'}, max-age=${cacheTtlSec}`,
+      'Cache-Control': `private, max-age=${cacheTtlSec}, immutable`,
     };
     if (metadata.size) {
       headers['Content-Length'] = String(metadata.size);
@@ -133,7 +137,8 @@ export class ObjectStorageService {
     });
   }
 
-  async getObjectEntityFile(objectPath: string): Promise<File> {
+  /** Resolves a storage key to a file handle without contacting storage. */
+  getObjectEntityHandle(objectPath: string): File {
     if (!objectPath.startsWith('/objects/')) {
       throw new ObjectNotFoundError();
     }
@@ -152,6 +157,11 @@ export class ObjectStorageService {
     const { bucketName, objectName } = parseObjectPath(objectEntityPath);
     const bucket = objectStorageClient.bucket(bucketName);
     const objectFile = bucket.file(objectName);
+    return objectFile;
+  }
+
+  async getObjectEntityFile(objectPath: string): Promise<File> {
+    const objectFile = this.getObjectEntityHandle(objectPath);
     const [exists] = await objectFile.exists();
     if (!exists) {
       throw new ObjectNotFoundError();

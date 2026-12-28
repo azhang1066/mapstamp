@@ -3,18 +3,9 @@ import type { AuthProps } from "./auth-types";
 import { useLocation } from "wouter";
 import type * as XLSX from "xlsx";
 import {
-  ComposableMap,
-  Geographies,
-  Geography,
-  Marker,
-  ZoomableGroup,
-} from "react-simple-maps";
-import type { RsmGeography } from "react-simple-maps";
-import {
   TCC_DATA,
   TCC_REGIONS,
   TCC_BY_NAME,
-  TCC_BY_GEO_ID,
   TCC_TOTAL,
   TCC_MEMBERSHIP_THRESHOLD,
   type TccEntry,
@@ -29,25 +20,16 @@ import {
   CONTINENT_COLORS,
 } from "./countryData";
 import {
-  WORLD_URL, US_STATES_URL, CA_PROVINCES_URL, MICROSTATE_MARKERS,
-  TCC_US_STATE_ENTRIES, FIPS_TO_TCC_NAME,
+  TCC_US_STATE_ENTRIES,
 } from "./mapGeography";
+import MapCanvas, {
+  US_STATE_COLOR, CA_PROVINCE_COLOR, BUCKET_LIST_COLOR, BUCKET_LIST_STROKE, type MapGeography,
+} from "./MapCanvas";
 
 const ConnectionsPanel = lazy(() => import("./ConnectionsPanel"));
 const CompareConnectionPicker = lazy(() => import("./CompareConnectionPicker"));
 
 type MapMode = "world" | "tcc";
-
-type MapGeography = RsmGeography;
-
-type GeographiesRenderProps = {
-  geographies: MapGeography[];
-};
-
-type MapMoveEndState = {
-  coordinates: [number, number];
-  zoom: number;
-};
 
 function useLocalStorageSet(key: string): [Set<string>, React.Dispatch<React.SetStateAction<Set<string>>>] {
   const [value, setValue] = useState<Set<string>>(() => {
@@ -97,6 +79,13 @@ function detailMatchesFilter(d: VisitDetails | undefined, f: YearFilterState): b
   return min <= f.snapshot;
 }
 
+function filterVisited(base: Set<string>, details: Record<string, VisitDetails>, filter: YearFilterState): Set<string> {
+  if (!filter.enabled) return base;
+  const out = new Set<string>();
+  base.forEach(id => { if (detailMatchesFilter(details[id], filter)) out.add(id); });
+  return out;
+}
+
 function useLocalStorageRecord(key: string): [Record<string, VisitDetails>, (id: string, details: VisitDetails | null) => void] {
   const [value, setValue] = useState<Record<string, VisitDetails>>(() => {
     try {
@@ -120,44 +109,6 @@ function useLocalStorageRecord(key: string): [Record<string, VisitDetails>, (id:
   return [value, setEntry];
 }
 
-const US_STATE_COLOR = "#ef4444";
-const US_STATE_HOVER_COLOR = "#dc2626";
-const CA_PROVINCE_COLOR = "#f97316";
-const CA_PROVINCE_HOVER_COLOR = "#ea580c";
-const SELECTED_COLOR = "#facc15";
-
-const BUCKET_LIST_COLOR = "#a37c1a";
-const BUCKET_LIST_HOVER_COLOR = "#c49a22";
-const BUCKET_LIST_STROKE = "#fbbf24";
-
-function getCountryFill(numericCode: string, isSelected: boolean, isHovered: boolean, isVisited: boolean, isBucketList: boolean) {
-  if (isSelected) return SELECTED_COLOR;
-  if (numericCode === "304") numericCode = "208"; // Greenland → Denmark
-  const data = COUNTRY_DATA[numericCode];
-  if (data) {
-    if (isVisited) {
-      const base = CONTINENT_COLORS[data.continent ?? ""] ?? "#64748b";
-      return isHovered ? base : base + "cc";
-    }
-    if (isBucketList) return isHovered ? BUCKET_LIST_HOVER_COLOR : BUCKET_LIST_COLOR;
-    return isHovered ? "#3d4a5c" : "#253040";
-  }
-  return isHovered ? "#3d4a5c" : "#1e293b";
-}
-
-function getStateFill(isSelected: boolean, isHovered: boolean, isVisited: boolean, isBucketList: boolean) {
-  if (isSelected) return SELECTED_COLOR;
-  if (isVisited) return isHovered ? US_STATE_HOVER_COLOR : US_STATE_COLOR + "cc";
-  if (isBucketList) return isHovered ? BUCKET_LIST_HOVER_COLOR : BUCKET_LIST_COLOR;
-  return isHovered ? "#3d4a5c" : "#253040";
-}
-
-function getProvinceFill(isSelected: boolean, isHovered: boolean, isVisited: boolean, isBucketList: boolean) {
-  if (isSelected) return SELECTED_COLOR;
-  if (isVisited) return isHovered ? CA_PROVINCE_HOVER_COLOR : CA_PROVINCE_COLOR + "cc";
-  if (isBucketList) return isHovered ? BUCKET_LIST_HOVER_COLOR : BUCKET_LIST_COLOR;
-  return isHovered ? "#3d4a5c" : "#253040";
-}
 
 // ─── Photos ──────────────────────────────────────────────────────────────────
 
@@ -965,7 +916,7 @@ function useModalFocusTrap(
 function ShareModal({
   onClose, visitedCountries, visitedStates, visitedProvinces,
   bucketCountries, bucketStates, bucketProvinces,
-  tccVisited, tccBucket, notesByKey,
+  tccVisited, tccBucket,
 }: {
   onClose: () => void;
   visitedCountries: Set<string>; visitedStates: Set<string>;
@@ -973,7 +924,6 @@ function ShareModal({
   bucketCountries: Set<string>; bucketStates: Set<string>;
   bucketProvinces: Set<string>;
   tccVisited: Set<string>; tccBucket: Set<string>;
-  notesByKey: Record<string, string>;
 }) {
   const [copied, setCopied] = useState(false);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
@@ -981,19 +931,22 @@ function ShareModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   useModalFocusTrap(dialogRef, closeButtonRef, onClose);
-  const baseData: ShareData = {
-    vc: [...visitedCountries],
-    vs: [...visitedStates],   vp: [...visitedProvinces],
-    bc: [...bucketCountries],
-    bs: [...bucketStates],    bp: [...bucketProvinces],
-    tv: [...tccVisited],      tb: [...tccBucket],
-  };
-  const shareData = useMemo<ShareData>(
-    () => Object.keys(notesByKey).length > 0 ? { ...baseData, n: notesByKey } : baseData,
-    [notesByKey, tccBucket, tccVisited, bucketCountries, bucketProvinces, bucketStates, visitedCountries, visitedProvinces, visitedStates],
-  );
-  const totalVisited = visitedCountries.size + visitedStates.size + visitedProvinces.size + tccVisited.size;
-  const totalBucket  = bucketCountries.size  + bucketStates.size  + bucketProvinces.size  + tccBucket.size;
+  // Snapshot once when the dialog opens: each POST stores a permanent row, so
+  // later app re-renders must not create another link.
+  const [shareData] = useState<ShareData>(() => {
+    const notes = loadAllNotes();
+    const data: ShareData = {
+      vc: [...visitedCountries],
+      vs: [...visitedStates],   vp: [...visitedProvinces],
+      bc: [...bucketCountries],
+      bs: [...bucketStates],    bp: [...bucketProvinces],
+      tv: [...tccVisited],      tb: [...tccBucket],
+    };
+    return Object.keys(notes).length > 0 ? { ...data, n: notes } : data;
+  });
+  const notesByKey = shareData.n ?? {};
+  const totalVisited = shareData.vc.length + shareData.vs.length + shareData.vp.length + (shareData.tv?.length ?? 0);
+  const totalBucket  = shareData.bc.length + shareData.bs.length + shareData.bp.length + (shareData.tb?.length ?? 0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1846,6 +1799,18 @@ function buildSearchIndex(): SearchItem[] {
 
 const SEARCH_INDEX = buildSearchIndex();
 
+// Sorted once at load; the tables never change at runtime.
+const sortedTcc: TccEntry[] = [...TCC_DATA].sort((a, b) => a.name.localeCompare(b.name));
+const sortedCountries = Object.entries(COUNTRY_DATA)
+  .map(([id, info]) => ({ id, ...info }))
+  .sort((a, b) => a.name.localeCompare(b.name));
+const sortedStates = Object.entries(US_STATE_DATA)
+  .map(([fips, info]) => ({ fips, ...info }))
+  .sort((a, b) => a.name.localeCompare(b.name));
+const sortedProvinces = Object.entries(CA_PROVINCE_DATA)
+  .map(([name, info]) => ({ key: name, ...info }))
+  .sort((a, b) => a.name.localeCompare(b.name));
+
 const CATEGORY_BADGE: Record<SearchItem["category"], string> = {
   "country": "bg-blue-900 text-blue-300",
   "us-state": "bg-red-900 text-red-300",
@@ -2060,9 +2025,6 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
     navigate(`/compare/${encodeURIComponent(username)}`);
   }, [navigate]);
   const [selected, setSelected] = useState<{ key: string; info: RegionInfo } | null>(null);
-  const [hovered, setHovered] = useState<string | null>(null);
-  const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
-  const [tooltipName, setTooltipName] = useState<string>("");
   const [zoom, setZoom] = useState(1);
   const [center, setCenter] = useState<[number, number]>([0, 20]);
   const [listTab, setListTab] = useState<ListTabId>(() => {
@@ -2232,33 +2194,33 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
   const getReadOnlyNote = useCallback((cat: PhotoCategory, id: string): string | undefined => {
     return isReadOnly ? sharedNotesByKey[`${cat}:${id}`] : undefined;
   }, [isReadOnly, sharedNotesByKey]);
-  const baseVisitedCountries = isReadOnly ? new Set<string>(sharedData!.vc) : rawVisitedCountries;
-  const baseVisitedStates    = isReadOnly ? new Set<string>(sharedData!.vs) : rawVisitedStates;
-  const baseVisitedProvinces = isReadOnly ? new Set<string>(sharedData!.vp) : rawVisitedProvinces;
-  const bucketCountries      = isReadOnly ? new Set<string>(sharedData!.bc) : rawBucketCountries;
-  const bucketStates         = isReadOnly ? new Set<string>(sharedData!.bs) : rawBucketStates;
-  const bucketProvinces      = isReadOnly ? new Set<string>(sharedData!.bp) : rawBucketProvinces;
-  const baseTccVisited       = isReadOnly ? new Set<string>(sharedData!.tv ?? []) : rawTccVisited;
-  const tccBucket            = isReadOnly ? new Set<string>(sharedData!.tb ?? []) : rawTccBucket;
+  // Memoized so the sets keep their identity between renders (MapCanvas is memoized).
+  const shared = useMemo(() => sharedData && {
+    vc: new Set(sharedData.vc), vs: new Set(sharedData.vs), vp: new Set(sharedData.vp),
+    bc: new Set(sharedData.bc), bs: new Set(sharedData.bs), bp: new Set(sharedData.bp),
+    tv: new Set(sharedData.tv ?? []), tb: new Set(sharedData.tb ?? []),
+  }, [sharedData]);
+  const baseVisitedCountries = shared ? shared.vc : rawVisitedCountries;
+  const baseVisitedStates    = shared ? shared.vs : rawVisitedStates;
+  const baseVisitedProvinces = shared ? shared.vp : rawVisitedProvinces;
+  const bucketCountries      = shared ? shared.bc : rawBucketCountries;
+  const bucketStates         = shared ? shared.bs : rawBucketStates;
+  const bucketProvinces      = shared ? shared.bp : rawBucketProvinces;
+  const baseTccVisited       = shared ? shared.tv : rawTccVisited;
+  const tccBucket            = shared ? shared.tb : rawTccBucket;
   const [countryDetails, setCountryDetail] = useLocalStorageRecord("wm_details_countries");
   const [stateDetails, setStateDetail] = useLocalStorageRecord("wm_details_states");
   const [provinceDetails, setProvinceDetail] = useLocalStorageRecord("wm_details_provinces");
   const [tccDetails, setTccDetail] = useLocalStorageRecord("wm_details_tcc");
 
   // Apply year filter to visited sets (bucket sets are NOT filtered per spec)
-  function filterVisited(base: Set<string>, details: Record<string, VisitDetails>): Set<string> {
-    if (!yearFilter.enabled) return base;
-    const out = new Set<string>();
-    base.forEach(id => { if (detailMatchesFilter(details[id], yearFilter)) out.add(id); });
-    return out;
-  }
-  const visitedCountries = filterVisited(baseVisitedCountries, countryDetails);
-  const visitedStates    = filterVisited(baseVisitedStates,    stateDetails);
-  const visitedProvinces = filterVisited(baseVisitedProvinces, provinceDetails);
-  const tccVisited       = filterVisited(baseTccVisited,       tccDetails);
+  const visitedCountries = useMemo(() => filterVisited(baseVisitedCountries, countryDetails, yearFilter), [baseVisitedCountries, countryDetails, yearFilter]);
+  const visitedStates    = useMemo(() => filterVisited(baseVisitedStates, stateDetails, yearFilter), [baseVisitedStates, stateDetails, yearFilter]);
+  const visitedProvinces = useMemo(() => filterVisited(baseVisitedProvinces, provinceDetails, yearFilter), [baseVisitedProvinces, provinceDetails, yearFilter]);
+  const tccVisited       = useMemo(() => filterVisited(baseTccVisited, tccDetails, yearFilter), [baseTccVisited, tccDetails, yearFilter]);
 
   // Earliest visit year across all categories (for slider min)
-  const earliestYear = (() => {
+  const earliestYear = useMemo(() => {
     let m = CURRENT_YEAR;
     for (const r of [countryDetails, stateDetails, provinceDetails, tccDetails]) {
       for (const k in r) {
@@ -2268,7 +2230,7 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
       }
     }
     return Math.min(m, CURRENT_YEAR);
-  })();
+  }, [countryDetails, stateDetails, provinceDetails, tccDetails]);
 
   // Clamp filter values when earliestYear changes
   useEffect(() => {
@@ -2295,21 +2257,7 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
     if (filterPlaying && yearFilter.snapshot >= CURRENT_YEAR) setFilterPlaying(false);
   }, [filterPlaying, yearFilter.snapshot]);
 
-  const sortedTcc: TccEntry[] = [...TCC_DATA].sort((a, b) => a.name.localeCompare(b.name));
   const [selectedTcc, setSelectedTcc] = useState<TccEntry | null>(null);
-  const [hoveredTcc, setHoveredTcc] = useState<string | null>(null);
-
-  const sortedCountries = Object.entries(COUNTRY_DATA)
-    .map(([id, info]) => ({ id, ...info }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  const sortedStates = Object.entries(US_STATE_DATA)
-    .map(([fips, info]) => ({ fips, ...info }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  const sortedProvinces = Object.entries(CA_PROVINCE_DATA)
-    .map(([name, info]) => ({ key: name, ...info }))
-    .sort((a, b) => a.name.localeCompare(b.name));
 
   const toggleCountryVisited = useCallback((id: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -2571,21 +2519,6 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
       }
     }
   }, [setVisitedCountries, setVisitedStates, setVisitedProvinces]);
-
-  const handleMouseEnter = useCallback((name: string, evt: React.MouseEvent) => {
-    setHovered(name);
-    setTooltipName(name);
-    setTooltipPos({ x: evt.clientX, y: evt.clientY });
-  }, []);
-
-  const handleMouseMove = useCallback((evt: React.MouseEvent) => {
-    setTooltipPos({ x: evt.clientX, y: evt.clientY });
-  }, []);
-
-  const handleMouseLeave = useCallback(() => {
-    setHovered(null);
-    setTooltipName("");
-  }, []);
 
   const regionTypeLabel = (type: RegionInfo["regionType"]) => {
     if (type === "us-state") return "U.S. State";
@@ -2894,256 +2827,28 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
 
       <div className="flex overflow-hidden" style={{ height: "calc(100vh - 72px - 260px)", minHeight: "400px" }}>
         <div className="flex-1 relative overflow-hidden bg-slate-950">
-          <ComposableMap
-            data-testid="map-canvas"
-            projection="geoMercator"
-            style={{ width: "100%", height: "100%" }}
-            projectionConfig={{ scale: 130, center: [0, 20] }}
-          >
-            <ZoomableGroup
-              zoom={zoom}
-              center={center}
-              onMoveEnd={({ zoom: z, coordinates }: MapMoveEndState) => {
-                setZoom(z);
-                setCenter(coordinates);
-              }}
-            >
-              {mapMode === "tcc" && (
-                <>
-                  {/* TCC: world geographies tinted by region — skip USA (840); handled by states layer */}
-                  <Geographies geography={WORLD_URL}>
-                    {({ geographies }: GeographiesRenderProps) =>
-                      geographies.filter(geo => String(geo.id) !== "840").map((geo) => {
-                        const tcc = TCC_BY_GEO_ID.get(String(geo.id));
-                        const tccName = tcc?.name;
-                        const isSelected = !!tccName && selectedTcc?.name === tccName;
-                        const isVisited = !!tccName && tccVisited.has(tccName);
-                        const isBucketList = !!tccName && !isVisited && tccBucket.has(tccName);
-                        const isHov = !!tccName && hoveredTcc === tccName;
-                        const region = tcc ? TCC_REGIONS[tcc.region] : null;
-                        const baseFill = region
-                          ? (isVisited ? region.color : (isBucketList ? BUCKET_LIST_COLOR : region.fillUnvisited))
-                          : "#1f2937";
-                        const fill = isSelected ? SELECTED_COLOR : (isHov && tcc ? region!.color : baseFill);
-                        const stroke = isBucketList ? BUCKET_LIST_STROKE : (tcc ? "#0f172a" : "#1e293b");
-                        return (
-                          <Geography
-                            key={geo.rsmKey}
-                            geography={geo}
-                            onClick={() => { if (tcc) handleTccGeoClick(tcc); }}
-                            onMouseEnter={(evt: React.MouseEvent<SVGPathElement>) => { if (tccName) { setHoveredTcc(tccName); handleMouseEnter(tccName, evt); } }}
-                            onMouseMove={handleMouseMove}
-                            onMouseLeave={() => { setHoveredTcc(null); handleMouseLeave(); }}
-                            style={{
-                              default: { fill, stroke, strokeWidth: isBucketList ? 0.9 : (tcc ? 0.5 : 0.3), strokeDasharray: isBucketList ? "3 2" : undefined, outline: "none", cursor: tcc ? "pointer" : "default", transition: "fill 0.15s" },
-                              hover:   { fill: isSelected ? SELECTED_COLOR : (region ? region.color : "#1f2937"), stroke: isBucketList ? BUCKET_LIST_STROKE : (tcc ? "#334155" : "#1e293b"), strokeWidth: isBucketList ? 1 : (tcc ? 0.7 : 0.3), outline: "none", cursor: tcc ? "pointer" : "default" },
-                              pressed: { fill: SELECTED_COLOR, outline: "none" },
-                            }}
-                          />
-                        );
-                      })
-                    }
-                  </Geographies>
-
-                  {/* TCC: marker dots for entries without a geoId (small islands etc.)
-                      — exclude US State entries since they are rendered as polygons below */}
-                  {TCC_DATA.filter(e => e.lng !== undefined && e.lat !== undefined && !TCC_US_STATE_ENTRIES.has(e.name)).map((entry) => {
-                    const isSelected = selectedTcc?.name === entry.name;
-                    const isVisited = tccVisited.has(entry.name);
-                    const isBucketList = !isVisited && tccBucket.has(entry.name);
-                    const isHov = hoveredTcc === entry.name;
-                    const region = TCC_REGIONS[entry.region];
-                    const s = 1 / zoom;
-                    const dotFill = isSelected ? SELECTED_COLOR : isVisited ? region.color : isBucketList ? BUCKET_LIST_COLOR : region.fillUnvisited;
-                    const ringColor = isSelected ? "#f59e0b" : isVisited ? region.color : isBucketList ? BUCKET_LIST_STROKE : region.color;
-                    return (
-                      <Marker key={`tcc-${entry.name}`} coordinates={[entry.lng!, entry.lat!]}>
-                        <g
-                          transform={`scale(${s})`}
-                          style={{ cursor: "pointer" }}
-                          onClick={(e) => { e.stopPropagation(); handleTccGeoClick(entry); }}
-                          onMouseEnter={(e) => { setHoveredTcc(entry.name); handleMouseEnter(entry.name, e); }}
-                          onMouseMove={handleMouseMove}
-                          onMouseLeave={() => { setHoveredTcc(null); handleMouseLeave(); }}
-                        >
-                          <circle r={isHov || isSelected ? 5 : 3.5} fill={ringColor} opacity={0.4} />
-                          <circle r={isHov || isSelected ? 3 : 2.2} fill={dotFill} stroke={ringColor} strokeWidth={1} />
-                        </g>
-                      </Marker>
-                    );
-                  })}
-
-                  {/* TCC: US States layer — splits the USA into three independent TCC entries:
-                      "United States (Contiguous)", "Alaska", and "Hawaiian Islands" */}
-                  <Geographies geography={US_STATES_URL}>
-                    {({ geographies }: GeographiesRenderProps) =>
-                      geographies.map((geo) => {
-                        const fips = String(geo.id).padStart(2, "0");
-                        const tccName = FIPS_TO_TCC_NAME[fips] ?? "United States (Contiguous)";
-                        const tccEntry = TCC_BY_NAME.get(tccName);
-                        if (!tccEntry) return null;
-                        const isSelected = selectedTcc?.name === tccName;
-                        const isVisited = tccVisited.has(tccName);
-                        const isBucketList = !isVisited && tccBucket.has(tccName);
-                        const isHov = hoveredTcc === tccName;
-                        const region = TCC_REGIONS[tccEntry.region];
-                        const baseFill = isVisited ? region.color : isBucketList ? BUCKET_LIST_COLOR : region.fillUnvisited;
-                        const fill = isSelected ? SELECTED_COLOR : (isHov ? region.color : baseFill);
-                        const stroke = isBucketList ? BUCKET_LIST_STROKE : "#0f172a";
-                        return (
-                          <Geography
-                            key={geo.rsmKey}
-                            geography={geo}
-                            onClick={() => handleTccGeoClick(tccEntry)}
-                            onMouseEnter={(evt: React.MouseEvent<SVGPathElement>) => { setHoveredTcc(tccName); handleMouseEnter(tccName, evt); }}
-                            onMouseMove={handleMouseMove}
-                            onMouseLeave={() => { setHoveredTcc(null); handleMouseLeave(); }}
-                            style={{
-                              default: { fill, stroke, strokeWidth: isBucketList ? 0.9 : 0.4, strokeDasharray: isBucketList ? "3 2" : undefined, outline: "none", cursor: "pointer", transition: "fill 0.15s" },
-                              hover:   { fill: isSelected ? SELECTED_COLOR : region.color, stroke: isBucketList ? BUCKET_LIST_STROKE : "#334155", strokeWidth: isBucketList ? 1 : 0.6, outline: "none", cursor: "pointer" },
-                              pressed: { fill: SELECTED_COLOR, outline: "none" },
-                            }}
-                          />
-                        );
-                      })
-                    }
-                  </Geographies>
-                </>
-              )}
-
-              {mapMode === "world" && (<>
-              {/* World countries — excluding US (840) and Canada (124) */}
-              <Geographies geography={WORLD_URL}>
-                {({ geographies }: GeographiesRenderProps) =>
-                  geographies
-                    .filter(geo => String(geo.id) !== "840" && String(geo.id) !== "124")
-                    .map((geo) => {
-                      const countryId = String(geo.id);
-                      const key = `country-${countryId}`;
-                      const isSelected = selected?.key === key;
-                      const isVisited = visitedCountries.has(countryId);
-                      const isBucketList = !isVisited && bucketCountries.has(countryId);
-                      const countryName = COUNTRY_DATA[countryId]?.name ?? "";
-                      const isHovered = hovered === countryName;
-                      return (
-                        <Geography
-                          key={geo.rsmKey}
-                          geography={geo}
-                          onClick={() => handleCountryClick(geo)}
-                          onMouseEnter={(evt: React.MouseEvent<SVGPathElement>) => handleMouseEnter(countryName || "Unknown territory", evt)}
-                          onMouseMove={handleMouseMove}
-                          onMouseLeave={handleMouseLeave}
-                          style={{
-                            default: { fill: getCountryFill(countryId, isSelected, false, isVisited, isBucketList), stroke: isBucketList ? BUCKET_LIST_STROKE : "#1e293b", strokeWidth: isBucketList ? 0.8 : 0.5, strokeDasharray: isBucketList ? "3 2" : undefined, outline: "none", cursor: "pointer", transition: "fill 0.15s" },
-                            hover: { fill: getCountryFill(countryId, isSelected, true, isVisited, isBucketList), stroke: isBucketList ? BUCKET_LIST_STROKE : "#334155", strokeWidth: isBucketList ? 1 : 0.7, outline: "none", cursor: "pointer" },
-                            pressed: { fill: SELECTED_COLOR, outline: "none" },
-                          }}
-                        />
-                      );
-                    })
-                }
-              </Geographies>
-
-              {/* US States */}
-              <Geographies geography={US_STATES_URL}>
-                {({ geographies }: GeographiesRenderProps) =>
-                  geographies.map((geo) => {
-                    const fips = String(geo.id).padStart(2, "0");
-                    const key = `state-${fips}`;
-                    const isSelected = selected?.key === key;
-                    const isVisited = visitedStates.has(fips);
-                    const isBucketList = !isVisited && bucketStates.has(fips);
-                    const stateName = US_STATE_DATA[fips]?.name ?? "Unknown State";
-                    const isHovered = hovered === stateName;
-                    return (
-                      <Geography
-                        key={geo.rsmKey}
-                        geography={geo}
-                        onClick={() => handleStateClick(geo)}
-                        onMouseEnter={(evt: React.MouseEvent<SVGPathElement>) => handleMouseEnter(stateName, evt)}
-                        onMouseMove={handleMouseMove}
-                        onMouseLeave={handleMouseLeave}
-                        style={{
-                          default: { fill: getStateFill(isSelected, false, isVisited, isBucketList), stroke: isBucketList ? BUCKET_LIST_STROKE : "#1e293b", strokeWidth: isBucketList ? 0.8 : 0.4, strokeDasharray: isBucketList ? "3 2" : undefined, outline: "none", cursor: "pointer", transition: "fill 0.15s" },
-                          hover: { fill: getStateFill(isSelected, true, isVisited, isBucketList), stroke: isBucketList ? BUCKET_LIST_STROKE : "#334155", strokeWidth: isBucketList ? 1 : 0.6, outline: "none", cursor: "pointer" },
-                          pressed: { fill: SELECTED_COLOR, outline: "none" },
-                        }}
-                      />
-                    );
-                  })
-                }
-              </Geographies>
-
-              {/* Canadian Provinces */}
-              <Geographies geography={CA_PROVINCES_URL}>
-                {({ geographies }: GeographiesRenderProps) =>
-                  geographies.map((geo) => {
-                    const name = geo.properties.name || geo.properties.NAME_1 || geo.properties.NAME || "";
-                    const key = `province-${name}`;
-                    const isSelected = selected?.key === key;
-                    const isVisited = visitedProvinces.has(name);
-                    const isBucketList = !isVisited && bucketProvinces.has(name);
-                    const isHovered = hovered === name;
-                    return (
-                      <Geography
-                        key={geo.rsmKey}
-                        geography={geo}
-                        onClick={() => handleProvinceClick(geo)}
-                        onMouseEnter={(evt: React.MouseEvent<SVGPathElement>) => handleMouseEnter(name || "Canadian Province", evt)}
-                        onMouseMove={handleMouseMove}
-                        onMouseLeave={handleMouseLeave}
-                        style={{
-                          default: { fill: getProvinceFill(isSelected, false, isVisited, isBucketList), stroke: isBucketList ? BUCKET_LIST_STROKE : "#1e293b", strokeWidth: isBucketList ? 0.8 : 0.4, strokeDasharray: isBucketList ? "3 2" : undefined, outline: "none", cursor: "pointer", transition: "fill 0.15s" },
-                          hover: { fill: getProvinceFill(isSelected, true, isVisited, isBucketList), stroke: isBucketList ? BUCKET_LIST_STROKE : "#334155", strokeWidth: isBucketList ? 1 : 0.6, outline: "none", cursor: "pointer" },
-                          pressed: { fill: SELECTED_COLOR, outline: "none" },
-                        }}
-                      />
-                    );
-                  })
-                }
-              </Geographies>
-              {/* Microstate Dot Markers */}
-              {MICROSTATE_MARKERS.map(({ id, coordinates }) => {
-                const info = COUNTRY_DATA[id];
-                if (!info) return null;
-                const isSelected = selected?.key === `country-${id}`;
-                const isVisited = visitedCountries.has(id);
-                const isBucketList = !isVisited && bucketCountries.has(id);
-                const isHov = hovered === info.name;
-                const s = 1 / zoom;
-                const continentColor = (CONTINENT_COLORS as Record<string, string>)[info.continent ?? ""] ?? "#94a3b8";
-                const fillColor = isSelected ? SELECTED_COLOR : isVisited ? continentColor : isBucketList ? BUCKET_LIST_COLOR : (isHov ? "#475569" : "#334155");
-                const ringColor = isSelected ? "#f59e0b" : isVisited ? continentColor : isBucketList ? BUCKET_LIST_STROKE : "#475569";
-                return (
-                  <Marker key={id} coordinates={coordinates}>
-                    <g
-                      transform={`scale(${s})`}
-                      style={{ cursor: "pointer" }}
-                      onClick={(e) => { e.stopPropagation(); handleMicrostateClick(id); }}
-                      onMouseEnter={(e) => handleMouseEnter(info.name, e)}
-                      onMouseMove={handleMouseMove}
-                      onMouseLeave={handleMouseLeave}
-                    >
-                      <circle r={isHov || isSelected ? 5 : 4} fill={ringColor} opacity={0.35} />
-                      <circle r={isHov || isSelected ? 3 : 2.5} fill={fillColor} stroke={ringColor} strokeWidth={1} />
-                    </g>
-                  </Marker>
-                );
-              })}
-
-              </>)}
-            </ZoomableGroup>
-          </ComposableMap>
-
-          {/* Tooltip */}
-          {hovered && tooltipName && (
-            <div
-              className="fixed z-50 pointer-events-none bg-slate-800 text-white text-sm px-3 py-1.5 rounded-lg shadow-xl border border-slate-600 font-medium whitespace-nowrap"
-              style={{ left: tooltipPos.x + 12, top: tooltipPos.y - 36 }}
-            >
-              {tooltipName}
-            </div>
-          )}
+          <MapCanvas
+            mapMode={mapMode}
+            zoom={zoom}
+            center={center}
+            onZoomChange={setZoom}
+            onCenterChange={setCenter}
+            selectedKey={selected?.key ?? null}
+            selectedTccName={selectedTcc?.name ?? null}
+            visitedCountries={visitedCountries}
+            visitedStates={visitedStates}
+            visitedProvinces={visitedProvinces}
+            tccVisited={tccVisited}
+            bucketCountries={bucketCountries}
+            bucketStates={bucketStates}
+            bucketProvinces={bucketProvinces}
+            tccBucket={tccBucket}
+            onCountry={handleCountryClick}
+            onState={handleStateClick}
+            onProvince={handleProvinceClick}
+            onMicrostate={handleMicrostateClick}
+            onTcc={handleTccGeoClick}
+          />
         </div>
 
         {/* Sidebar */}
@@ -4013,7 +3718,6 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
       {showShare && (
         <ShareModal
           onClose={closeShareModal}
-          notesByKey={loadAllNotes()}
           visitedCountries={isReadOnly ? visitedCountries : rawVisitedCountries}
           visitedStates={isReadOnly ? visitedStates : rawVisitedStates}
           visitedProvinces={isReadOnly ? visitedProvinces : rawVisitedProvinces}

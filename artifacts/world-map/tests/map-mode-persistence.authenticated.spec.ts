@@ -114,7 +114,7 @@ test("does not save browser progress while cloud hydration is unavailable", asyn
 });
 
 async function expectBucketTabToMatchTotal(page: Page) {
-  await page.getByRole("button", { name: "★ Bucket List", exact: true }).click();
+  await page.getByRole("tab", { name: "★ Bucket List", exact: true }).click();
   await expect(page.getByTestId("bucket-list-item")).toHaveCount(3);
   await expect(page.getByTestId("bucket-list-item").getByRole("button", { name: "Japan", exact: true })).toBeVisible();
   await expect(page.getByTestId("bucket-list-item").getByRole("button", { name: "California", exact: true })).toBeVisible();
@@ -138,6 +138,8 @@ test("restores cloud bucket totals in TCC mode without changing World totals", a
   }, STALE_BROWSER_PROGRESS);
 
   await page.goto("/");
+  // Wait for Clerk to refresh the stored session before calling the API.
+  await expect(page.getByTestId("map-canvas")).toBeVisible();
 
   const seedStatus = await page.evaluate(async (cloudProgress) => {
     const response = await fetch("/api/map-data", {
@@ -177,6 +179,8 @@ test("does not show or save one traveler's progress after switching accounts", a
   page,
 }) => {
   await page.goto("/");
+  // Wait for Clerk to refresh the stored session before calling the API.
+  await expect(page.getByTestId("map-canvas")).toBeVisible();
 
   const firstSeedStatus = await page.evaluate(async (cloudProgress) => {
     const response = await fetch("/api/map-data", {
@@ -194,7 +198,7 @@ test("does not show or save one traveler's progress after switching accounts", a
 
   await page.reload();
   await expect(page.getByTestId("bucket-list-total")).toHaveText("1");
-  await page.getByRole("button", { name: "★ Bucket List", exact: true }).click();
+  await page.getByRole("tab", { name: "★ Bucket List", exact: true }).click();
   await expect(
     page.getByTestId("bucket-list-item").getByRole("button", {
       name: "Australia",
@@ -208,7 +212,7 @@ test("does not show or save one traveler's progress after switching accounts", a
 
   await expect(page.getByTestId("map-canvas")).toBeVisible();
   await expect(page.getByTestId("bucket-list-total")).toHaveText("1");
-  await page.getByRole("button", { name: "★ Bucket List", exact: true }).click();
+  await page.getByRole("tab", { name: "★ Bucket List", exact: true }).click();
   await expect(
     page.getByTestId("bucket-list-item").getByRole("button", {
       name: "New Zealand",

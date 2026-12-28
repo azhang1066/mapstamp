@@ -1,39 +1,9 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { getAuth } from "@clerk/express";
 import { db, userConnectionsTable, userProfilesTable } from "@workspace/db";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 
 const router: IRouter = Router();
-
-// ─── Helper: attach profile info to a connection row ─────────────────────────
-
-async function withProfile(
-  row: typeof userConnectionsTable.$inferSelect,
-  callerId: string,
-) {
-  const otherUserId =
-    row.requesterId === callerId ? row.addresseeId : row.requesterId;
-  const [profile] = await db
-    .select({
-      username: userProfilesTable.username,
-      displayName: userProfilesTable.displayName,
-    })
-    .from(userProfilesTable)
-    .where(eq(userProfilesTable.userId, otherUserId));
-
-  return {
-    id: row.id,
-    status: row.status,
-    createdAt: row.createdAt,
-    respondedAt: row.respondedAt ?? null,
-    direction: row.requesterId === callerId ? "outgoing" : "incoming",
-    otherUser: {
-      userId: otherUserId,
-      username: profile?.username ?? null,
-      displayName: profile?.displayName ?? null,
-    },
-  };
-}
 
 // ─── GET /connections ─────────────────────────────────────────────────────────
 
@@ -45,17 +15,44 @@ router.get("/connections", async (req: Request, res: Response) => {
   }
 
   try {
+    const otherUserId = sql<string>`CASE WHEN ${userConnectionsTable.requesterId} = ${userId} THEN ${userConnectionsTable.addresseeId} ELSE ${userConnectionsTable.requesterId} END`;
+
+    // One query for the connections and the other traveler's profile.
     const rows = await db
-      .select()
+      .select({
+        id: userConnectionsTable.id,
+        status: userConnectionsTable.status,
+        createdAt: userConnectionsTable.createdAt,
+        respondedAt: userConnectionsTable.respondedAt,
+        requesterId: userConnectionsTable.requesterId,
+        otherUserId,
+        username: userProfilesTable.username,
+        displayName: userProfilesTable.displayName,
+      })
       .from(userConnectionsTable)
+      .leftJoin(userProfilesTable, eq(userProfilesTable.userId, otherUserId))
       .where(
-        or(
-          eq(userConnectionsTable.requesterId, userId),
-          eq(userConnectionsTable.addresseeId, userId),
+        and(
+          or(
+            eq(userConnectionsTable.requesterId, userId),
+            eq(userConnectionsTable.addresseeId, userId),
+          ),
+          inArray(userConnectionsTable.status, ["pending", "accepted"]),
         ),
       );
 
-    const withProfiles = await Promise.all(rows.map((r) => withProfile(r, userId)));
+    const withProfiles = rows.map((row) => ({
+      id: row.id,
+      status: row.status,
+      createdAt: row.createdAt,
+      respondedAt: row.respondedAt ?? null,
+      direction: row.requesterId === userId ? "outgoing" : "incoming",
+      otherUser: {
+        userId: row.otherUserId,
+        username: row.username,
+        displayName: row.displayName,
+      },
+    }));
 
     const incoming = withProfiles.filter(
       (r) => r.status === "pending" && r.direction === "incoming",

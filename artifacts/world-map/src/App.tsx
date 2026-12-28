@@ -2356,13 +2356,41 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
 
   // Debounced server sync — runs 3s after any data change when logged in
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The latest payload sent, starting with the hydrated snapshot. A null body
+  // means a save failed, so the server's state is unknown.
+  const lastSyncRef = useRef<{ body: string | null; result: Promise<boolean> } | null>(null);
   useEffect(() => {
     const syncingUserId = authUser?.id;
     if (!isAuthenticated || !syncingUserId) return;
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    let pendingRequest: Promise<boolean> | null = null;
+    // Sorted so that the same data always serializes to the same string.
+    const buildBody = (): string => {
+      const notesByKey: Record<string, string> = {};
+      try {
+        for (const k of Object.keys(localStorage).sort()) {
+          if (k.startsWith("shortnote:")) notesByKey[k] = localStorage.getItem(k) ?? "";
+        }
+      } catch {}
+      return JSON.stringify({
+        visitedCountries: [...rawVisitedCountries].sort(),
+        visitedStates: [...rawVisitedStates].sort(),
+        visitedProvinces: [...rawVisitedProvinces].sort(),
+        tccVisited: [...rawTccVisited].sort(),
+        bucketCountries: [...rawBucketCountries].sort(),
+        bucketStates: [...rawBucketStates].sort(),
+        bucketProvinces: [...rawBucketProvinces].sort(),
+        tccBucket: [...rawTccBucket].sort(),
+        countryDetails,
+        stateDetails,
+        provinceDetails,
+        tccDetails,
+        notesByKey,
+        profileName: localStorage.getItem("wm_profile_name") ?? undefined,
+      });
+    };
+    // On mount the data is what was just loaded from the server: don't re-save it.
+    lastSyncRef.current ??= { body: buildBody(), result: Promise.resolve(true) };
     const save = (): Promise<boolean> => {
-      if (pendingRequest) return pendingRequest;
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
       // Clerk can change the active session before React unmounts this
       // account's map. Never let a pending save write one traveler's state
@@ -2374,39 +2402,22 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
       ).Clerk?.user?.id;
       if (activeClerkUserId !== syncingUserId) return Promise.resolve(false);
 
-      const notesByKey: Record<string, string> = {};
-      try {
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k?.startsWith("shortnote:")) notesByKey[k] = localStorage.getItem(k) ?? "";
-        }
-      } catch {}
-      const payload = {
-        visitedCountries: [...rawVisitedCountries],
-        visitedStates: [...rawVisitedStates],
-        visitedProvinces: [...rawVisitedProvinces],
-        tccVisited: [...rawTccVisited],
-        bucketCountries: [...rawBucketCountries],
-        bucketStates: [...rawBucketStates],
-        bucketProvinces: [...rawBucketProvinces],
-        tccBucket: [...rawTccBucket],
-        countryDetails,
-        stateDetails,
-        provinceDetails,
-        tccDetails,
-        notesByKey,
-        profileName: localStorage.getItem("wm_profile_name") ?? undefined,
-      };
-      pendingRequest = fetch("/api/map-data", {
+      const body = buildBody();
+      const last = lastSyncRef.current;
+      if (last?.body === body) return last.result;
+      const result: Promise<boolean> = fetch("/api/map-data", {
         method: "PUT",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body,
       }).then((response) => response.ok).catch(() => false).then((ok) => {
-        if (!ok) pendingRequest = null;
+        if (!ok && lastSyncRef.current?.result === result) {
+          lastSyncRef.current = { body: null, result };
+        }
         return ok;
       });
-      return pendingRequest;
+      lastSyncRef.current = { body, result };
+      return result;
     };
     syncBeforeCompareRef.current = save;
     syncTimerRef.current = setTimeout(() => { void save(); }, 3000);

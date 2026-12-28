@@ -30,10 +30,9 @@ export const userDestinationsTable = pgTable(
       .$onUpdate(() => new Date()),
   },
   (t) => [
-    // Unique per (user, category, destination) — one row, both visited+bucket flags
+    // Unique per (user, category, destination) — one row, both visited+bucket flags.
+    // Its leading user_id column also serves the per-user load.
     uniqueIndex("user_destinations_pk").on(t.userId, t.category, t.destinationId),
-    // Fast per-user load
-    index("user_destinations_user_id_idx").on(t.userId),
     // Aggregate queries across all users by place
     index("user_destinations_category_dest_idx").on(t.category, t.destinationId),
   ],

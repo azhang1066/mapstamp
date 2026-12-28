@@ -13,7 +13,11 @@ Notes (`notesByKey`), profileName, schemaVersion, and stadiums/parks (not yet no
 Two parallel point-reads — `user_destinations WHERE user_id=?` and `user_map_data WHERE user_id=?` — assembled in Node.js. Response shape to frontend is identical.
 
 ## Write path (PUT /api/map-data)
-Single DB transaction: DELETE all user's destination rows, INSERT current set, UPSERT jsonb blob. Frontend sends full payload every time so delete-then-insert is safe and simple.
+Single DB transaction that writes only differences: upsert the jsonb blob first (its row lock serializes concurrent saves per user), delete removed destinations, upsert changed ones. The frontend sends the full payload, but only when it differs from the hydrated snapshot.
+
+**Why:** delete-then-reinsert made write load scale with page views times saved places.
+
+**How to apply:** a new destination column must be added to both the upsert's `set` and its change check, or edits to it are silently ignored.
 
 ## Aggregate endpoints (no auth)
 - `GET /api/stats/aggregate?category=X&limit=N` — top destinations by visited count

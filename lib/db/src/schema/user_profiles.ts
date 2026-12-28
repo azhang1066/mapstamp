@@ -4,6 +4,7 @@ import {
   boolean,
   timestamp,
   uniqueIndex,
+  index,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -23,7 +24,9 @@ export const userProfilesTable = pgTable(
   (t) => [
     // Case-insensitive unique constraint via expression index
     uniqueIndex("user_profiles_username_lower_uniq").on(sql`lower(${t.username})`),
-    // Prefix-search support
+    // LIKE 'q%' needs text_pattern_ops under a non-C collation
+    index("user_profiles_username_prefix_idx").on(sql`lower(${t.username}) text_pattern_ops`),
+    index("user_profiles_display_name_prefix_idx").on(sql`lower(${t.displayName}) text_pattern_ops`),
     uniqueIndex("user_profiles_username_uniq").on(t.username),
   ],
 );

@@ -100,17 +100,13 @@ test("does not save browser progress while cloud hydration is unavailable", asyn
   await page.waitForTimeout(3500);
   expect(putRequests).toHaveLength(0);
 
-  const putAfterRetry = page.waitForRequest(
-    (request) =>
-      request.method() === "PUT" &&
-      request.url().endsWith("/api/map-data"),
-    { timeout: 10_000 },
-  );
   await page.getByRole("button", { name: "Try again" }).click();
 
   await expect(page.getByTestId("map-canvas")).toBeVisible();
   expect(mapDataGetCount).toBe(2);
-  await putAfterRetry;
+  // Freshly hydrated, unchanged data is not written back.
+  await page.waitForTimeout(3500);
+  expect(putRequests).toHaveLength(0);
 });
 
 async function expectBucketTabToMatchTotal(page: Page) {

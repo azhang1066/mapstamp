@@ -199,6 +199,51 @@ describe("PUT then GET /api/map-data — full round-trip", () => {
   });
 });
 
+describe("PUT only rewrites what changed", () => {
+  beforeEach(cleanTestUser);
+  afterAll(cleanTestUser);
+
+  const snapshot = async () => {
+    const rows = await db
+      .select()
+      .from(userDestinationsTable)
+      .where(eq(userDestinationsTable.userId, TEST_USER_ID));
+    const [blob] = await db
+      .select()
+      .from(userMapDataTable)
+      .where(eq(userMapDataTable.userId, TEST_USER_ID));
+    return {
+      rows: new Map(rows.map((r) => [`${r.category}:${r.destinationId}`, r.updatedAt.getTime()])),
+      blob: blob.updatedAt.getTime(),
+    };
+  };
+
+  it("keeps unchanged rows, updates changed ones and deletes removed ones", async () => {
+    // "CA" exists in two categories to check that removal is per category.
+    await agent.put("/api/map-data").send({
+      visitedCountries: ["US", "DE", "CA"],
+      visitedStates: ["CA"],
+    }).expect(200);
+    const before = await snapshot();
+
+    await agent.put("/api/map-data").send({
+      visitedCountries: ["US", "DE"],
+      visitedStates: ["CA"],
+      countryDetails: { DE: { timesVisited: 2 } },
+    }).expect(200);
+    const after = await snapshot();
+
+    expect([...after.rows.keys()].sort()).toEqual(["country:DE", "country:US", "us_state:CA"]);
+    expect(after.rows.get("country:US")).toBe(before.rows.get("country:US"));
+    expect(after.rows.get("us_state:CA")).toBe(before.rows.get("us_state:CA"));
+    expect(after.rows.get("country:DE")).toBeGreaterThan(before.rows.get("country:DE")!);
+    expect(after.blob).toBe(before.blob);
+
+    await agent.put("/api/map-data").send({}).expect(200);
+    expect((await snapshot()).rows.size).toBe(0);
+  });
+});
+
 describe("Edge case: destination in both visited and bucket", () => {
   beforeEach(cleanTestUser);
   afterAll(cleanTestUser);

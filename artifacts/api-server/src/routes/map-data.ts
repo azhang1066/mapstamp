@@ -1,7 +1,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { getAuth } from "@clerk/express";
 import { db, userMapDataTable, userDestinationsTable, type NewUserDestination } from "@workspace/db";
-import { eq, and, inArray } from "drizzle-orm";
+import { eq, and, inArray, not, or, sql } from "drizzle-orm";
 
 const router: IRouter = Router();
 
@@ -236,25 +236,67 @@ router.put("/map-data", async (req: Request, res: Response) => {
   const destRows = extractDestinationRows(userId, payload);
   const jsonbPayload = buildJsonbPayload(payload);
 
+  // Destinations still present in the payload, grouped by category.
+  const idsByCategory = new Map<string, string[]>();
+  for (const { category, destinationId } of destRows) {
+    const ids = idsByCategory.get(category);
+    if (ids) ids.push(destinationId);
+    else idsByCategory.set(category, [destinationId]);
+  }
+  const kept = or(
+    ...[...idsByCategory].map(([category, ids]) =>
+      and(
+        eq(userDestinationsTable.category, category),
+        inArray(userDestinationsTable.destinationId, ids),
+      ),
+    ),
+  );
+
   try {
     await db.transaction(async (tx) => {
-      // 1. Replace all destination rows for this user atomically
-      await tx
-        .delete(userDestinationsTable)
-        .where(eq(userDestinationsTable.userId, userId));
-
-      if (destRows.length > 0) {
-        await tx.insert(userDestinationsTable).values(destRows);
-      }
-
-      // 2. Upsert the stripped jsonb (notes/stadiums/parks/profile)
+      // 1. Upsert the stripped jsonb (notes/stadiums/parks/profile). This goes
+      // first because ON CONFLICT locks the user's row even when setWhere skips
+      // the write, which serializes concurrent saves by the same user.
       await tx
         .insert(userMapDataTable)
         .values({ userId, data: jsonbPayload })
         .onConflictDoUpdate({
           target: userMapDataTable.userId,
           set: { data: jsonbPayload, updatedAt: new Date() },
+          setWhere: sql`${userMapDataTable.data} IS DISTINCT FROM excluded.data`,
         });
+
+      // 2. Delete only the destinations that were removed
+      await tx
+        .delete(userDestinationsTable)
+        .where(
+          and(
+            eq(userDestinationsTable.userId, userId),
+            kept ? not(kept) : undefined,
+          ),
+        );
+
+      // 3. Insert new destinations and rewrite only those that changed
+      if (destRows.length > 0) {
+        const t = userDestinationsTable;
+        await tx
+          .insert(t)
+          .values(destRows)
+          .onConflictDoUpdate({
+            target: [t.userId, t.category, t.destinationId],
+            set: {
+              isVisited: sql`excluded.is_visited`,
+              isBucket: sql`excluded.is_bucket`,
+              firstVisitedYear: sql`excluded.first_visited_year`,
+              lastVisitedYear: sql`excluded.last_visited_year`,
+              timesVisited: sql`excluded.times_visited`,
+              updatedAt: new Date(),
+            },
+            setWhere: sql`(${t.isVisited}, ${t.isBucket}, ${t.firstVisitedYear}, ${t.lastVisitedYear}, ${t.timesVisited})
+              IS DISTINCT FROM
+              (excluded.is_visited, excluded.is_bucket, excluded.first_visited_year, excluded.last_visited_year, excluded.times_visited)`,
+          });
+      }
     });
 
     res.json({ ok: true });

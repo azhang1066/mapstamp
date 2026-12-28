@@ -25,6 +25,9 @@ router.get("/users/search", async (req: Request, res: Response) => {
     return;
   }
 
+  // Match the input literally: % and _ must not act as LIKE wildcards.
+  const prefix = `${q.replace(/[\\%_]/g, "\\$&")}%`;
+
   try {
     const rows = await db
       .select({
@@ -35,8 +38,8 @@ router.get("/users/search", async (req: Request, res: Response) => {
       .from(userProfilesTable)
       .where(
         sql`(
-          lower(${userProfilesTable.username}) LIKE ${q + "%"}
-          OR lower(${userProfilesTable.displayName}) LIKE ${q + "%"}
+          lower(${userProfilesTable.username}) LIKE ${prefix}
+          OR lower(${userProfilesTable.displayName}) LIKE ${prefix}
         ) AND ${userProfilesTable.userId} != ${userId}`,
       )
       .limit(20);

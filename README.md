@@ -155,6 +155,9 @@ pnpm --filter @workspace/api-server run test
 # Pure comparison calculations
 pnpm --filter @workspace/world-map exec tsx --test src/compare/compareModel.test.ts
 
+# Validation of the travel assistant's proposed changes
+pnpm --filter @workspace/world-map run test:assistant
+
 # Dependency compatibility checks
 pnpm --filter @workspace/world-map run test:dependencies
 

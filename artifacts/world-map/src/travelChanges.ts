@@ -128,12 +128,91 @@ export function describeChange({ list, action, name, details, note }: TravelChan
   return `${ACTIONS[action]}: ${name}${list === "tcc" ? " (TCC)" : ""}${facts ? `, ${facts}` : ""}${effect}`;
 }
 
+export interface VisitDetails {
+  firstYear?: number;
+  lastYear?: number;
+  timesVisited?: number;
+}
+
+/** Everything a change can touch for one destination. */
+export interface PlaceState {
+  visited: boolean;
+  bucket: boolean;
+  details: VisitDetails;
+  note: string;
+}
+
+export interface PlaceSnapshot {
+  list: TravelList;
+  id: string;
+  name: string;
+  state: PlaceState;
+}
+
+/** The current state of each destination the changes touch. */
+export function snapshotPlaces(from: TravelEditor, changes: TravelChange[]): PlaceSnapshot[] {
+  const places = new Map(changes.map((c) => [`${c.list}:${c.id}`, c]));
+  return [...places.values()].map(({ list, id, name }) => ({ list, id, name, state: from.getPlace(list, id) }));
+}
+
+const DETAIL_KEYS = ["firstYear", "lastYear", "timesVisited"] as const;
+const sameStatus = (a: PlaceState, b: PlaceState) => a.visited === b.visited && a.bucket === b.bucket;
+const sameDetails = (a: PlaceState, b: PlaceState) => DETAIL_KEYS.every((k) => a.details[k] === b.details[k]);
+
+/**
+ * Puts back what applying changes altered, except values edited since then.
+ * `before` and `after` are snapshots taken on either side of Apply.
+ */
+export function undoChanges(target: TravelEditor, before: PlaceSnapshot[], after: PlaceSnapshot[]) {
+  let restored = 0;
+  const kept: string[] = [];
+  before.forEach(({ list, id, name, state: old }, i) => {
+    const applied = after[i].state;
+    const current = target.getPlace(list, id);
+    const next = { ...current, details: { ...current.details } };
+    let edited = false;
+    let changed = false;
+
+    if (!sameStatus(old, applied)) {
+      // Visit details belong to the visited status, so restore them together.
+      if (sameStatus(current, applied) && sameDetails(current, applied)) {
+        Object.assign(next, { visited: old.visited, bucket: old.bucket, details: { ...old.details } });
+        changed = true;
+      } else if (!sameStatus(current, old) || !sameDetails(current, old)) edited = true;
+    } else {
+      for (const key of DETAIL_KEYS) {
+        if (old.details[key] === applied.details[key]) continue;
+        if (sameStatus(current, applied) && current.details[key] === applied.details[key]) {
+          next.details[key] = old.details[key];
+          changed = true;
+        } else if (current.details[key] !== old.details[key]) edited = true;
+      }
+    }
+    if (old.note !== applied.note) {
+      if (current.note === applied.note) {
+        next.note = old.note;
+        changed = true;
+      } else if (current.note !== old.note) edited = true;
+    }
+
+    if (changed) {
+      target.setPlace(list, id, next);
+      restored++;
+    }
+    if (edited) kept.push(`${name}${list === "tcc" ? " (TCC)" : ""}`);
+  });
+  return { restored, kept };
+}
+
 /** Registered by the editable map while it is mounted. */
 export interface TravelEditor {
   apply: (changes: TravelChange[]) => void;
   /** Flushes pending edits; resolves false if the save failed. */
   save: () => Promise<boolean>;
   getNote: (list: TravelList, id: string) => string;
+  getPlace: (list: TravelList, id: string) => PlaceState;
+  /** Replaces everything saved for a destination, apart from photos. */
+  setPlace: (list: TravelList, id: string, state: PlaceState) => void;
 }
 
 let editor: TravelEditor | null = null;

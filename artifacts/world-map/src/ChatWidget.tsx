@@ -2,8 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { MessageCircle, Send, X } from "lucide-react";
 
-import { describeChange, destinationNames, getTravelEditor, mentionedNotes, resolveChanges, type TravelChange } from "./travelChanges";
+import { describeChange, destinationNames, getTravelEditor, mentionedNotes, resolveChanges, snapshotPlaces, undoChanges, type PlaceSnapshot, type TravelChange } from "./travelChanges";
 import { summarizeTravel } from "./travelSummary";
+
+interface Undo {
+  /** The affected places on either side of Apply. */
+  before: PlaceSnapshot[];
+  after: PlaceSnapshot[];
+}
 
 interface Message {
   role: "user" | "assistant";
@@ -11,7 +17,11 @@ interface Message {
   proposal?: {
     changes: TravelChange[];
     rejected: string[];
-    status: "pending" | "saving" | "saved" | "unsaved" | "cancelled";
+    status: "pending" | "saving" | "saved" | "unsaved" | "cancelled" | "undoing" | "undone" | "undoUnsaved";
+    undo?: Undo;
+    /** Places Undo left alone because they were edited after Apply. */
+    kept?: string[];
+    nothingRestored?: boolean;
   };
 }
 
@@ -20,17 +30,34 @@ const STATUS_TEXT = {
   saved: "Applied and saved.",
   unsaved: "Applied here, but saving failed. It will be retried with your next change.",
   cancelled: "Not applied.",
+  undoing: "Undoing…",
+  undone: "Undone and saved.",
+  undoUnsaved: "Undone here, but saving failed. It will be retried with your next change.",
+};
+
+const FOR_MODEL_STATUS = {
+  pending: "not applied",
+  cancelled: "not applied",
+  saving: "applied",
+  saved: "applied",
+  unsaved: "applied but not saved",
+  undoing: "undone by the user",
+  undone: "undone by the user",
+  undoUnsaved: "undone by the user but not saved",
 };
 
 /** What the model sees of an earlier turn, including what happened to a proposal. */
 function forModel({ role, content, proposal }: Message) {
   const note = proposal
-    ? `\n[Proposed changes: ${proposal.changes.map(describeChange).join("; ") || "none"}. Status: ${proposal.status === "pending" || proposal.status === "cancelled" ? "not applied" : proposal.status === "unsaved" ? "applied but not saved" : "applied"}.${proposal.rejected.length ? ` Rejected: ${proposal.rejected.join("; ")}.` : ""}]`
+    ? `\n[Proposed changes: ${proposal.changes.map(describeChange).join("; ") || "none"}. Status: ${FOR_MODEL_STATUS[proposal.status]}.${proposal.kept?.length ? ` Undo kept later edits to: ${proposal.kept.join("; ")}.` : ""}${proposal.rejected.length ? ` Rejected: ${proposal.rejected.join("; ")}.` : ""}]`
     : "";
   return { role, content: `${content}${note}`.slice(0, 8000) };
 }
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+
+/** Gives the map a moment to render new data before it is read or saved. */
+const rendered = () => new Promise((resolve) => setTimeout(resolve, 100));
 
 export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
   const [open, setOpen] = useState(false);
@@ -41,6 +68,9 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
   const abort = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
+  // One Apply or Undo at a time, and no new question until it has finished.
+  const working = messages.some((m) => m.proposal?.status === "saving" || m.proposal?.status === "undoing");
+
   useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => {
     // Braces matter: some browsers return a promise, which React would treat as cleanup.
@@ -50,7 +80,7 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
   async function send(event: FormEvent) {
     event.preventDefault();
     const question = input.trim();
-    if (!question || busy) return;
+    if (!question || busy || working) return;
     // A new question abandons any proposal still waiting for an answer.
     const history: Message[] = [
       ...messages.map((m) => (m.proposal?.status === "pending" ? { ...m, proposal: { ...m.proposal, status: "cancelled" as const } } : m)),
@@ -123,8 +153,8 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
     }
   }
 
-  function setStatus(index: number, status: NonNullable<Message["proposal"]>["status"]) {
-    setMessages((all) => all.map((m, i) => (i === index && m.proposal ? { ...m, proposal: { ...m.proposal, status } } : m)));
+  function setStatus(index: number, status: NonNullable<Message["proposal"]>["status"], extra?: Partial<Message["proposal"]>) {
+    setMessages((all) => all.map((m, i) => (i === index && m.proposal ? { ...m, proposal: { ...m.proposal, ...extra, status } } : m)));
   }
 
   async function apply(index: number, changes: TravelChange[]) {
@@ -141,10 +171,27 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
     }
     setError(null);
     setStatus(index, "saving");
+    const before = snapshotPlaces(editor, changes);
     editor.apply(changes);
-    // Give the map a moment to render the new data before saving it.
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    setStatus(index, (await getTravelEditor()?.save()) ? "saved" : "unsaved");
+    await rendered();
+    const undo = { before, after: snapshotPlaces(editor, changes) };
+    setStatus(index, (await getTravelEditor()?.save()) ? "saved" : "unsaved", { undo });
+  }
+
+  async function undo(index: number, { before, after }: Undo) {
+    const editor = getTravelEditor();
+    if (!editor) {
+      setError("Open your own map to undo changes.");
+      return;
+    }
+    setError(null);
+    setStatus(index, "undoing");
+    const { restored, kept } = undoChanges(editor, before, after);
+    await rendered();
+    setStatus(index, (await getTravelEditor()?.save()) ? "undone" : "undoUnsaved", {
+      kept,
+      nothingRestored: restored === 0 && kept.length > 0,
+    });
   }
 
   return (
@@ -188,7 +235,7 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
                     )}
                     {m.proposal.changes.length > 0 && (m.proposal.status === "pending" ? (
                       <div className="mt-2 flex gap-2">
-                        <button type="button" disabled={busy} onClick={() => void apply(i, m.proposal!.changes)} className="rounded-lg bg-sky-600 px-3 py-1 font-semibold hover:bg-sky-500 disabled:opacity-50">
+                        <button type="button" disabled={busy || working} onClick={() => void apply(i, m.proposal!.changes)} className="rounded-lg bg-sky-600 px-3 py-1 font-semibold hover:bg-sky-500 disabled:opacity-50">
                           Apply
                         </button>
                         <button type="button" disabled={busy} onClick={() => setStatus(i, "cancelled")} className="rounded-lg border border-slate-600 px-3 py-1 hover:bg-slate-700 disabled:opacity-50">
@@ -196,7 +243,19 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
                         </button>
                       </div>
                     ) : (
-                      <p className="mt-2 text-slate-400">{STATUS_TEXT[m.proposal.status]}</p>
+                      <>
+                        <p className="mt-2 text-slate-400">
+                          {m.proposal.status === "undone" && m.proposal.nothingRestored ? "Nothing was undone." : STATUS_TEXT[m.proposal.status]}
+                        </p>
+                        {m.proposal.kept && m.proposal.kept.length > 0 && (
+                          <p className="mt-1 text-amber-300">Kept your later edits to: {m.proposal.kept.join("; ")}</p>
+                        )}
+                        {m.proposal.undo && (m.proposal.status === "saved" || m.proposal.status === "unsaved") && (
+                          <button type="button" disabled={busy || working} onClick={() => void undo(i, m.proposal!.undo!)} className="mt-2 rounded-lg border border-slate-600 px-3 py-1 hover:bg-slate-700 disabled:opacity-50">
+                            Undo
+                          </button>
+                        )}
+                      </>
                     ))}
                   </div>
                 )}
@@ -217,7 +276,7 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
                 placeholder="Ask a question"
                 className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-400"
               />
-              <button type="submit" disabled={busy || !input.trim()} aria-label="Send" className="rounded-lg bg-sky-600 px-3 hover:bg-sky-500 disabled:opacity-50">
+              <button type="submit" disabled={busy || working || !input.trim()} aria-label="Send" className="rounded-lg bg-sky-600 px-3 hover:bg-sky-500 disabled:opacity-50">
                 <Send className="h-4 w-4" />
               </button>
             </form>

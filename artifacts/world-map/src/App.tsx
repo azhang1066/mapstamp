@@ -25,7 +25,7 @@ import {
 import MapCanvas, {
   US_STATE_COLOR, CA_PROVINCE_COLOR, BUCKET_LIST_COLOR, BUCKET_LIST_STROKE, type MapGeography,
 } from "./MapCanvas";
-import { registerTravelEditor, type TravelChange } from "./travelChanges";
+import { registerTravelEditor, type TravelChange, type TravelList } from "./travelChanges";
 
 const ConnectionsPanel = lazy(() => import("./ConnectionsPanel"));
 const CompareConnectionPicker = lazy(() => import("./CompareConnectionPicker"));
@@ -2436,6 +2436,15 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
     notesIndex,
   ]);
 
+  // The latest data, for the travel assistant to read back.
+  const travelRef = useRef<Record<TravelList, readonly [Set<string>, Set<string>, Record<string, VisitDetails>]>>(null!);
+  travelRef.current = {
+    countries: [rawVisitedCountries, rawBucketCountries, countryDetails],
+    us_states: [rawVisitedStates, rawBucketStates, stateDetails],
+    ca_provinces: [rawVisitedProvinces, rawBucketProvinces, provinceDetails],
+    tcc: [rawTccVisited, rawTccBucket, tccDetails],
+  };
+
   // Lets the travel assistant apply changes the user has confirmed. Saving
   // happens through the same sync as manual edits.
   useEffect(() => {
@@ -2474,6 +2483,27 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
       },
       save: () => syncBeforeCompareRef.current(),
       getNote: (list, id) => loadNote(noteCategories[list], id),
+      getPlace: (list, id) => {
+        const [visited, bucket, details] = travelRef.current[list];
+        return {
+          visited: visited.has(id),
+          bucket: bucket.has(id),
+          details: { ...details[id] },
+          note: loadNote(noteCategories[list], id),
+        };
+      },
+      setPlace: (list, id, { visited, bucket, details, note }) => {
+        const [setVisited, setBucket, setDetail] = lists[list];
+        setVisited(withId(id, visited));
+        setBucket(withId(id, bucket));
+        // Clear first: setting details merges with what is already there.
+        setDetail(id, null);
+        if (Object.values(details).some((v) => v !== undefined)) setDetail(id, details);
+        if (note !== loadNote(noteCategories[list], id)) {
+          saveNote(noteCategories[list], id, note);
+          handleNoteSaved(noteCategories[list], id, note);
+        }
+      },
     });
   }, [isAuthenticated, isReadOnly, handleNoteSaved]);
 

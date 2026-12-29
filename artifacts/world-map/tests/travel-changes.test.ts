@@ -5,7 +5,11 @@ import {
   mentionedNotes,
   registerTravelEditor,
   resolveChanges,
+  snapshotPlaces,
+  undoChanges,
+  type PlaceState,
   type TravelChange,
+  type TravelEditor,
   type TravelList,
 } from "../src/travelChanges";
 
@@ -21,6 +25,8 @@ function withNotes(t: test.TestContext, notes: Record<string, string> = {}) {
       apply: () => assert.fail("validating a proposal must not apply it"),
       save: async () => assert.fail("validating a proposal must not save"),
       getNote: (list: TravelList, id: string) => notes[`${list}:${id}`] ?? "",
+      getPlace: () => assert.fail("validating a proposal must not snapshot it"),
+      setPlace: () => assert.fail("validating a proposal must not write"),
     }),
   );
 }
@@ -198,4 +204,53 @@ test("rejects note changes when there is no editable map", () => {
 test("shares notes only for places named as whole words", (t) => {
   withNotes(t, { "countries:562": "Niger note", "countries:566": "Nigeria note", "countries:250": "private" });
   assert.equal(mentionedNotes(["What did I write about nigeria?"]), 'Nigeria (Countries): "Nigeria note"\nNigeria (TCC): no note');
+});
+
+const place = (state: Partial<PlaceState> = {}): PlaceState =>
+  ({ visited: false, bucket: false, details: {}, note: "", ...state });
+
+/** Snapshots France before and after Apply, lets the user edit it, then undoes. */
+function undoFrance(before: PlaceState, after: PlaceState, current: PlaceState) {
+  let state = before;
+  const editor = {
+    getPlace: () => structuredClone(state),
+    setPlace: (_list: TravelList, _id: string, next: PlaceState) => { state = next; },
+  } as unknown as TravelEditor;
+  const changes = resolveChanges([change("France")]).changes;
+  const earlier = snapshotPlaces(editor, changes);
+  state = after;
+  const later = snapshotPlaces(editor, changes);
+  state = current;
+  const result = undoChanges(editor, earlier, later);
+  return { state, ...result };
+}
+
+test("undo restores a removed visit with its years, count and note", () => {
+  const before = place({ visited: true, details: { firstYear: 2001, timesVisited: 3 }, note: "Paris" });
+  const after = place({ bucket: true });
+  assert.deepEqual(undoFrance(before, after, after), { state: before, restored: 1, kept: [] });
+});
+
+test("undo keeps a status, year, count or note edited after Apply", () => {
+  const visited = place({ visited: true, details: { firstYear: 2001 } });
+  const edited = place({ visited: true, details: { firstYear: 1990 } });
+  // The status was changed again.
+  assert.deepEqual(undoFrance(visited, place(), place({ bucket: true })), {
+    state: place({ bucket: true }), restored: 0, kept: ["France"],
+  });
+  // A newly added visit was given different details.
+  assert.deepEqual(undoFrance(place(), visited, edited), { state: edited, restored: 0, kept: ["France"] });
+  // Only the untouched year and note go back.
+  assert.deepEqual(
+    undoFrance(
+      place({ visited: true, details: { firstYear: 2001, lastYear: 2005 }, note: "Old" }),
+      place({ visited: true, details: { firstYear: 2002, lastYear: 2006 }, note: "New" }),
+      place({ visited: true, details: { firstYear: 1990, lastYear: 2006, timesVisited: 4 }, note: "Mine" }),
+    ),
+    {
+      state: place({ visited: true, details: { firstYear: 1990, lastYear: 2005, timesVisited: 4 }, note: "Mine" }),
+      restored: 1,
+      kept: ["France"],
+    },
+  );
 });

@@ -127,6 +127,19 @@ test("Cancel leaves the traveler's data untouched", async ({ page }) => {
   expect(await cloudData(page)).toEqual(seeded);
 });
 
+test("Undo restores the earlier data and saves it", async ({ page }) => {
+  const { chat } = await openWithProposal(page);
+
+  await chat.getByRole("button", { name: "Apply" }).click();
+  await expect(chat.getByText("Applied and saved.")).toBeVisible();
+
+  await chat.getByRole("button", { name: "Undo" }).click();
+  await expect(chat.getByText("Undone and saved.")).toBeVisible();
+  await expect(chat.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await expect(page.getByTestId("bucket-list-total")).toHaveText("4");
+  expect(await cloudData(page)).toEqual(seeded);
+});
+
 test("Apply makes exactly the proposed changes and they survive a reload", async ({ page }) => {
   const { chat, writes } = await openWithProposal(page);
 

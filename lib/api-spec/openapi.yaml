@@ -30,7 +30,7 @@ paths:
               $ref: "#/components/schemas/AssistantChatRequest"
       responses:
         "200":
-          description: Server-sent events carrying content, done, or error
+          description: Server-sent events carrying content, proposed changes, done, or error
           content:
             text/event-stream:
               schema:

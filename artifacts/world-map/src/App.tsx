@@ -25,6 +25,7 @@ import {
 import MapCanvas, {
   US_STATE_COLOR, CA_PROVINCE_COLOR, BUCKET_LIST_COLOR, BUCKET_LIST_STROKE, type MapGeography,
 } from "./MapCanvas";
+import { registerTravelEditor, type TravelChange } from "./travelChanges";
 
 const ConnectionsPanel = lazy(() => import("./ConnectionsPanel"));
 const CompareConnectionPicker = lazy(() => import("./CompareConnectionPicker"));
@@ -2432,6 +2433,42 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
     countryDetails, stateDetails, provinceDetails, tccDetails,
     notesIndex,
   ]);
+
+  // Lets the travel assistant apply changes the user has confirmed. Saving
+  // happens through the same sync as manual edits.
+  useEffect(() => {
+    if (!isAuthenticated || isReadOnly) return;
+    const lists = {
+      countries: [setVisitedCountries, setBucketCountries, setCountryDetail],
+      us_states: [setVisitedStates, setBucketStates, setStateDetail],
+      ca_provinces: [setVisitedProvinces, setBucketProvinces, setProvinceDetail],
+      tcc: [setTccVisited, setTccBucket, setTccDetail],
+    } as const;
+    const withId = (id: string, present: boolean) => (prev: Set<string>) => {
+      const next = new Set(prev);
+      if (present) next.add(id); else next.delete(id);
+      return next;
+    };
+    return registerTravelEditor({
+      apply: (changes: TravelChange[]) => {
+        for (const { list, action, id, details } of changes) {
+          const [setVisited, setBucket, setDetail] = lists[list];
+          if (action === "mark_visited") {
+            setVisited(withId(id, true));
+            setBucket(withId(id, false));
+            if (Object.keys(details).length > 0) setDetail(id, details);
+          } else if (action === "remove_from_bucket_list") {
+            setBucket(withId(id, false));
+          } else {
+            setVisited(withId(id, false));
+            setDetail(id, null);
+            if (action === "add_to_bucket_list") setBucket(withId(id, true));
+          }
+        }
+      },
+      save: () => syncBeforeCompareRef.current(),
+    });
+  }, [isAuthenticated, isReadOnly]);
 
   const handleFileImport = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

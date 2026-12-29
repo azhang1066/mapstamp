@@ -2,11 +2,32 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { MessageCircle, Send, X } from "lucide-react";
 
+import { describeChange, destinationNames, getTravelEditor, resolveChanges, type TravelChange } from "./travelChanges";
 import { summarizeTravel } from "./travelSummary";
 
 interface Message {
   role: "user" | "assistant";
   content: string;
+  proposal?: {
+    changes: TravelChange[];
+    rejected: string[];
+    status: "pending" | "saving" | "saved" | "unsaved" | "cancelled";
+  };
+}
+
+const STATUS_TEXT = {
+  saving: "Saving…",
+  saved: "Applied and saved.",
+  unsaved: "Applied here, but saving failed. It will be retried with your next change.",
+  cancelled: "Not applied.",
+};
+
+/** What the model sees of an earlier turn, including what happened to a proposal. */
+function forModel({ role, content, proposal }: Message) {
+  const note = proposal
+    ? `\n[Proposed changes: ${proposal.changes.map(describeChange).join("; ") || "none"}. Status: ${proposal.status === "pending" || proposal.status === "cancelled" ? "not applied" : proposal.status === "unsaved" ? "applied but not saved" : "applied"}.${proposal.rejected.length ? ` Rejected: ${proposal.rejected.join("; ")}.` : ""}]`
+    : "";
+  return { role, content: `${content}${note}`.slice(0, 8000) };
 }
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -30,7 +51,11 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
     event.preventDefault();
     const question = input.trim();
     if (!question || busy) return;
-    const history: Message[] = [...messages, { role: "user", content: question }];
+    // A new question abandons any proposal still waiting for an answer.
+    const history: Message[] = [
+      ...messages.map((m) => (m.proposal?.status === "pending" ? { ...m, proposal: { ...m.proposal, status: "cancelled" as const } } : m)),
+      { role: "user", content: question },
+    ];
     setMessages(history);
     setInput("");
     setError(null);
@@ -38,11 +63,14 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
     const controller = new AbortController();
     abort.current = controller;
     let answer = "";
+    let proposal: Message["proposal"];
     try {
+      // Save recent map edits first so the summary includes them.
+      await getTravelEditor()?.save();
       // Re-read saved data for every question so answers reflect recent changes.
       // If it fails, still ask; the assistant is told the data is unavailable.
       const travelData = await fetch(`${base}/api/map-data`, { credentials: "include", cache: "no-store", signal: controller.signal })
-        .then(async (r) => (r.ok ? summarizeTravel((await r.json()).data) : undefined))
+        .then(async (r) => (r.ok ? `${summarizeTravel((await r.json()).data)}\n\nExact destination names:\n${destinationNames()}` : undefined))
         .catch(() => undefined);
       const response = await fetch(`${base}/api/assistant/chat`, {
         method: "POST",
@@ -50,7 +78,7 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           travelData,
-          messages: history.slice(-10).map((m) => ({ ...m, content: m.content.slice(0, 8000) })),
+          messages: history.slice(-10).map(forModel),
         }),
         signal: controller.signal,
       });
@@ -68,16 +96,21 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
         const events = buffer.split("\n\n");
         buffer = events.pop() ?? "";
         for (const raw of events) {
-          const data = JSON.parse(raw.replace(/^data: /, "")) as { content?: string; done?: boolean; error?: boolean };
+          const data = JSON.parse(raw.replace(/^data: /, "")) as { content?: string; changes?: unknown[]; done?: boolean; error?: boolean };
           if (data.error) throw new Error("");
           if (data.done) done = true;
           if (data.content) {
             answer += data.content;
             setMessages([...history, { role: "assistant", content: answer }]);
           }
+          if (data.changes) proposal = { ...resolveChanges(data.changes), status: "pending" };
         }
       }
-      if (!done || !answer) throw new Error("");
+      if (!done || (!answer && !proposal)) throw new Error("");
+      if (proposal) {
+        const content = answer || (proposal.changes.length ? "Here is what I would change." : "I couldn't prepare that change.");
+        setMessages([...history, { role: "assistant", content, proposal }]);
+      }
     } catch (err) {
       if (controller.signal.aborted) return;
       // Drop the failed turn and give the question back so it can be resent.
@@ -87,6 +120,24 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  function setStatus(index: number, status: NonNullable<Message["proposal"]>["status"]) {
+    setMessages((all) => all.map((m, i) => (i === index && m.proposal ? { ...m, proposal: { ...m.proposal, status } } : m)));
+  }
+
+  async function apply(index: number, changes: TravelChange[]) {
+    const editor = getTravelEditor();
+    if (!editor) {
+      setError("Open your own map to apply changes.");
+      return;
+    }
+    setError(null);
+    setStatus(index, "saving");
+    editor.apply(changes);
+    // Give the map a moment to render the new data before saving it.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    setStatus(index, (await getTravelEditor()?.save()) ? "saved" : "unsaved");
   }
 
   return (
@@ -106,16 +157,38 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
           <div aria-live="polite" aria-busy={busy} className="flex-1 space-y-3 overflow-y-auto p-4 text-sm">
             <p className="text-slate-400">
               {signedIn
-                ? "Ask about your travels or how to use this site. I can read your saved places, years and visit counts, but not notes or photos."
+                ? "Ask about your travels or how to use this site. I can read and update your visited places, bucket list, years and visit counts, but not notes or photos. Nothing changes until you press Apply."
                 : "Sign in to ask the travel assistant a question."}
             </p>
             {messages.map((m, i) => (
-              <p
+              <div
                 key={i}
                 className={`w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-xl px-3 py-2 ${m.role === "user" ? "ml-auto bg-sky-600 text-white" : "bg-slate-800"}`}
               >
                 {m.content}
-              </p>
+                {m.proposal && (
+                  <div className="mt-2 border-t border-slate-700 pt-2">
+                    <ul className="max-h-40 list-disc overflow-y-auto pl-4">
+                      {m.proposal.changes.map((c, j) => <li key={j}>{describeChange(c)}</li>)}
+                    </ul>
+                    {m.proposal.rejected.length > 0 && (
+                      <p className="mt-1 text-amber-300">Skipped: {m.proposal.rejected.join("; ")}</p>
+                    )}
+                    {m.proposal.changes.length > 0 && (m.proposal.status === "pending" ? (
+                      <div className="mt-2 flex gap-2">
+                        <button type="button" disabled={busy} onClick={() => void apply(i, m.proposal!.changes)} className="rounded-lg bg-sky-600 px-3 py-1 font-semibold hover:bg-sky-500 disabled:opacity-50">
+                          Apply
+                        </button>
+                        <button type="button" disabled={busy} onClick={() => setStatus(i, "cancelled")} className="rounded-lg border border-slate-600 px-3 py-1 hover:bg-slate-700 disabled:opacity-50">
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-slate-400">{STATUS_TEXT[m.proposal.status]}</p>
+                    ))}
+                  </div>
+                )}
+              </div>
             ))}
             {busy && messages.at(-1)?.role === "user" && <p className="text-slate-400">Thinking…</p>}
             {error && <p role="alert" className="text-red-400">{error}</p>}

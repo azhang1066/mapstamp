@@ -63,6 +63,8 @@ PROJECT.md            This project and technical-design overview
 
 The frontend starts at `artifacts/world-map/src/main.tsx`, which creates the React root, configures React Query, and configures the generated API client base URL. `AuthRoot.tsx` wraps Clerk authentication and Wouter routes, loads authenticated user data, and controls onboarding/profile modals. `App.tsx` contains the main map UI, destination state, map/list interactions, year filtering, share/import/export, statistics, and details panels.
 
+`travelFile.ts` is the single definition of the travel file format (columns `Category`, `Name`, `Region`, `Times Visited`, `First Year`, `Most Recent Year`; categories `Country`, `US State`, `Canadian Province`, `TCC`) used by export, the template and Excel/CSV import. Import only marks places visited; it never removes them. Test with `pnpm --filter @workspace/world-map run test:travel-file`.
+
 The main map has two modes:
 
 - **World**: countries, U.S. states, Canadian provinces, and microstate markers.

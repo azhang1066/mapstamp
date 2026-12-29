@@ -25,6 +25,7 @@ import {
 import MapCanvas, {
   US_STATE_COLOR, CA_PROVINCE_COLOR, BUCKET_LIST_COLOR, BUCKET_LIST_STROKE, type MapGeography,
 } from "./MapCanvas";
+import { buildTravelCSV, readTravelRows, templateRows, type ImportMatch, type TravelCategory } from "./travelFile";
 import { registerTravelEditor, type TravelChange, type TravelList } from "./travelChanges";
 
 const ConnectionsPanel = lazy(() => import("./ConnectionsPanel"));
@@ -678,74 +679,6 @@ function VisitDetailsPanel({
   );
 }
 
-function buildTravelCSV(
-  visitedCountries: Set<string>,
-  visitedStates: Set<string>,
-  visitedProvinces: Set<string>,
-  visitedTcc: Set<string>,
-  countryDetails: Record<string, VisitDetails>,
-  stateDetails: Record<string, VisitDetails>,
-  provinceDetails: Record<string, VisitDetails>,
-  tccDetails: Record<string, VisitDetails>,
-): string {
-  function esc(v: string | number | undefined): string {
-    if (v === undefined || v === null) return "";
-    const s = String(v);
-    return s.includes(",") || s.includes('"') || s.includes("\n")
-      ? `"${s.replace(/"/g, '""')}"` : s;
-  }
-  function row(...fields: (string | number | undefined)[]): string {
-    return fields.map(esc).join(",");
-  }
-  function timesLabel(n: number | undefined): string | undefined {
-    if (!n) return undefined;
-    return n === 10 ? "10+" : String(n);
-  }
-
-  const rows: string[] = [
-    row("Category", "Name", "Region", "Times Visited", "First Year", "Most Recent Year"),
-  ];
-
-  // Countries
-  Object.entries(COUNTRY_DATA)
-    .filter(([id]) => visitedCountries.has(id))
-    .sort((a, b) => a[1].name.localeCompare(b[1].name))
-    .forEach(([id, info]) => {
-      const d = countryDetails[id];
-      rows.push(row("Country", info.name, info.continent, timesLabel(d?.timesVisited), d?.firstYear, d?.lastYear));
-    });
-
-  // US States
-  Object.entries(US_STATE_DATA)
-    .filter(([fips]) => visitedStates.has(fips))
-    .sort((a, b) => a[1].name.localeCompare(b[1].name))
-    .forEach(([fips, info]) => {
-      const d = stateDetails[fips];
-      rows.push(row("US State", info.name, "United States", timesLabel(d?.timesVisited), d?.firstYear, d?.lastYear));
-    });
-
-  // Canadian Provinces
-  Object.entries(CA_PROVINCE_DATA)
-    .filter(([name]) => visitedProvinces.has(name))
-    .sort((a, b) => a[1].name.localeCompare(b[1].name))
-    .forEach(([name, info]) => {
-      const d = provinceDetails[name];
-      rows.push(row("Canadian Province", info.name, "Canada", timesLabel(d?.timesVisited), d?.firstYear, d?.lastYear));
-    });
-
-  // TCC entries
-  TCC_DATA
-    .filter(t => visitedTcc.has(t.name))
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .forEach(t => {
-      const d = tccDetails[t.name];
-      const regionName = TCC_REGIONS[t.region]?.name ?? t.region;
-      rows.push(row("TCC", t.name, regionName, timesLabel(d?.timesVisited), d?.firstYear, d?.lastYear));
-    });
-
-  return rows.join("\n");
-}
-
 function ExportModal({
   onClose,
   visitedCountries, visitedStates, visitedProvinces, visitedTcc,
@@ -779,7 +712,8 @@ function ExportModal({
   }
 
   function handleDownload() {
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    // The byte-order mark makes Excel read accented names correctly.
+    const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -1530,160 +1464,24 @@ function StatsDashboard(props: StatsDashboardProps) {
 
 // ─── Excel import / template helpers ─────────────────────────────────────────
 
-interface ImportResult {
-  matched: number;
-  unmatched: string[];
-}
-
-interface ParsedRow {
-  name: string;
-  type: string;
-  timesVisited?: number;
-  firstYear?: number;
-  lastYear?: number;
-}
-
-function buildLookupMaps() {
-  const countryByName = new Map<string, string>();
-  for (const [id, info] of Object.entries(COUNTRY_DATA)) {
-    countryByName.set(info.name.toLowerCase().trim(), id);
-  }
-  const stateByName = new Map<string, string>();
-  for (const [fips, info] of Object.entries(US_STATE_DATA)) {
-    stateByName.set(info.name.toLowerCase().trim(), fips);
-  }
-  const provinceByName = new Map<string, string>();
-  for (const [key, info] of Object.entries(CA_PROVINCE_DATA)) {
-    provinceByName.set(info.name.toLowerCase().trim(), key);
-  }
-  const tccByName = new Map<string, string>();
-  for (const [canonical] of TCC_BY_NAME) {
-    tccByName.set(canonical.toLowerCase().trim(), canonical);
-  }
-  return { countryByName, stateByName, provinceByName, tccByName };
-}
-
-function parseTimesVisited(raw: unknown): number | undefined {
-  if (raw === undefined || raw === null || raw === "") return undefined;
-  const s = String(raw).trim();
-  if (s === "10+") return 10;
-  const n = parseInt(s, 10);
-  return Number.isFinite(n) && n >= 1 ? Math.min(n, 10) : undefined;
-}
-
-function parseYear(raw: unknown): number | undefined {
-  if (raw === undefined || raw === null || raw === "") return undefined;
-  const n = parseInt(String(raw).trim(), 10);
-  return Number.isFinite(n) && n >= 1900 && n <= 2100 ? n : undefined;
-}
-
-function parseExcelRows(wb: XLSX.WorkBook, xlsx: typeof import("xlsx")): ParsedRow[] {
-  const sheet = wb.Sheets[wb.SheetNames[0]];
-  const raw = xlsx.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
-  return raw.map(r => {
-    const key = (k: string) => {
-      const match = Object.keys(r).find(rk => rk.toLowerCase().trim() === k);
-      return match ? r[match] : undefined;
-    };
-    return {
-      name: String(key("name") ?? "").trim(),
-      type: String(key("type") ?? "").toLowerCase().trim(),
-      timesVisited: parseTimesVisited(key("times visited")),
-      firstYear: parseYear(key("first year")),
-      lastYear: parseYear(key("most recent year")),
-    };
-  }).filter(r => r.name.length > 0);
-}
-
 function processImport(
-  rows: ParsedRow[],
-  lookups: ReturnType<typeof buildLookupMaps>,
-  setVisitedCountries: React.Dispatch<React.SetStateAction<Set<string>>>,
-  setVisitedStates: React.Dispatch<React.SetStateAction<Set<string>>>,
-  setVisitedProvinces: React.Dispatch<React.SetStateAction<Set<string>>>,
-  setVisitedTcc: React.Dispatch<React.SetStateAction<Set<string>>>,
-  setCountryDetail: (id: string, d: VisitDetails | null) => void,
-  setStateDetail: (id: string, d: VisitDetails | null) => void,
-  setProvinceDetail: (id: string, d: VisitDetails | null) => void,
-  setTccDetail: (id: string, d: VisitDetails | null) => void,
-): ImportResult {
-  const { countryByName, stateByName, provinceByName, tccByName } = lookups;
-  const unmatched: string[] = [];
-  let matched = 0;
-
-  const detail = (row: ParsedRow): VisitDetails => ({
-    ...(row.timesVisited !== undefined ? { timesVisited: row.timesVisited } : {}),
-    ...(row.firstYear !== undefined ? { firstYear: row.firstYear } : {}),
-    ...(row.lastYear !== undefined ? { lastYear: row.lastYear } : {}),
-  });
-
-  for (const row of rows) {
-    const name = row.name.toLowerCase();
-    const t = row.type;
-
-    const tryCountry = () => {
-      const id = countryByName.get(name);
-      if (!id) return false;
-      setVisitedCountries(prev => { const n = new Set(prev); n.add(id); return n; });
-      const d = detail(row);
-      if (Object.keys(d).length > 0) setCountryDetail(id, d);
-      matched++;
-      return true;
-    };
-    const tryState = () => {
-      const fips = stateByName.get(name);
-      if (!fips) return false;
-      setVisitedStates(prev => { const n = new Set(prev); n.add(fips); return n; });
-      const d = detail(row);
-      if (Object.keys(d).length > 0) setStateDetail(fips, d);
-      matched++;
-      return true;
-    };
-    const tryProvince = () => {
-      const key = provinceByName.get(name);
-      if (!key) return false;
-      setVisitedProvinces(prev => { const n = new Set(prev); n.add(key); return n; });
-      const d = detail(row);
-      if (Object.keys(d).length > 0) setProvinceDetail(key, d);
-      matched++;
-      return true;
-    };
-    const tryTcc = () => {
-      const canonical = tccByName.get(name);
-      if (!canonical) return false;
-      setVisitedTcc(prev => { const n = new Set(prev); n.add(canonical); return n; });
-      const d = detail(row);
-      if (Object.keys(d).length > 0) setTccDetail(canonical, d);
-      matched++;
-      return true;
-    };
-
-    let found = false;
-    if (t === "country") found = tryCountry();
-    else if (t === "state") found = tryState();
-    else if (t === "province") found = tryProvince();
-    else if (t === "tcc") found = tryTcc();
-    else {
-      found = tryCountry() || tryState() || tryProvince() || tryTcc();
-    }
-
-    if (!found) unmatched.push(row.name);
+  matches: ImportMatch[],
+  lists: Record<TravelCategory, [
+    React.Dispatch<React.SetStateAction<Set<string>>>,
+    (id: string, d: VisitDetails | null) => void,
+  ]>,
+) {
+  for (const { category, id, details } of matches) {
+    const [setVisited, setDetail] = lists[category];
+    setVisited(prev => new Set(prev).add(id));
+    if (Object.keys(details).length > 0) setDetail(id, details);
   }
-
-  return { matched, unmatched };
 }
 
 async function downloadTemplate() {
   const XLSX = await import("xlsx");
-  const headers = ["Name", "Type", "Times Visited", "First Year", "Most Recent Year"];
-  const examples = [
-    ["France", "country", 3, 2010, 2023],
-    ["California", "state", 5, 2005, 2024],
-    ["Ontario", "province", 2, 2018, 2022],
-    ["France (Metropolitan)", "tcc", 1, 2022, 2022],
-  ];
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...examples]);
-  ws["!cols"] = [{ wch: 30 }, { wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 18 }];
+  const ws = XLSX.utils.aoa_to_sheet(templateRows());
+  ws["!cols"] = [{ wch: 20 }, { wch: 30 }, { wch: 26 }, { wch: 14 }, { wch: 12 }, { wch: 18 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Travel Tracker");
   XLSX.writeFile(wb, "travel_tracker_template.xlsx");
@@ -2512,36 +2310,44 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
     if (!file) return;
     e.target.value = "";
     const reader = new FileReader();
+    // CSV is read as UTF-8 text so accented names survive.
+    const isCsv = file.name.toLowerCase().endsWith(".csv");
     reader.onload = async (ev) => {
       try {
         const XLSX = await import("xlsx");
         const data = ev.target?.result;
-        const wb = XLSX.read(data, { type: "array" });
-        const rows = parseExcelRows(wb, XLSX);
-        if (rows.length === 0) {
+        const wb = isCsv
+          ? XLSX.read(data, { type: "string", raw: true })
+          : XLSX.read(data, { type: "array" });
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
+        const result = readTravelRows(rows);
+        if (result.matches.length === 0 && result.unmatched.length === 0) {
           showToast("No data rows found in the file.", "warning");
           return;
         }
-        const lookups = buildLookupMaps();
-        const result = processImport(
-          rows, lookups,
-          setVisitedCountries, setVisitedStates, setVisitedProvinces, setTccVisited,
-          setCountryDetail, setStateDetail, setProvinceDetail, setTccDetail,
-        );
+        processImport(result.matches, {
+          country: [setVisitedCountries, setCountryDetail],
+          state: [setVisitedStates, setStateDetail],
+          province: [setVisitedProvinces, setProvinceDetail],
+          tcc: [setTccVisited, setTccDetail],
+        });
+        const matched = result.matches.length;
         if (result.unmatched.length > 0) {
           showToast(
-            `Imported ${result.matched} location${result.matched !== 1 ? "s" : ""} successfully. ` +
-            `${result.unmatched.length} couldn't be matched — check spelling: ${result.unmatched.slice(0, 3).join(", ")}${result.unmatched.length > 3 ? "…" : ""}`,
+            `Imported ${matched} location${matched !== 1 ? "s" : ""} successfully. ` +
+            `${result.unmatched.length} couldn't be matched — check the name and category: ${result.unmatched.slice(0, 3).join(", ")}${result.unmatched.length > 3 ? "…" : ""}`,
             "warning",
           );
         } else {
-          showToast(`Imported ${result.matched} location${result.matched !== 1 ? "s" : ""} successfully`, "success");
+          showToast(`Imported ${matched} location${matched !== 1 ? "s" : ""} successfully`, "success");
         }
       } catch {
-        showToast("Failed to read the file. Make sure it's a valid .xlsx file.", "warning");
+        showToast("Failed to read the file. Make sure it's a valid Excel or CSV file.", "warning");
       }
     };
-    reader.readAsArrayBuffer(file);
+    if (isCsv) reader.readAsText(file);
+    else reader.readAsArrayBuffer(file);
   }, [setVisitedCountries, setVisitedStates, setVisitedProvinces, setTccVisited,
       setCountryDetail, setStateDetail, setProvinceDetail, setTccDetail, showToast]);
 
@@ -2803,7 +2609,7 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
                           className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-slate-300 hover:bg-slate-700 hover:text-white transition-colors text-left"
                         >
                           <svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M7.5 10V2M4.5 5l3-3 3 3M2 11v1.5A1.5 1.5 0 003.5 14h8A1.5 1.5 0 0013 12.5V11" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                          Import Excel
+                          Import Excel / CSV
                         </button>
                         <button
                           ref={exportTriggerRef}
@@ -3818,7 +3624,7 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
       <input
         ref={fileInputRef}
         type="file"
-        accept=".xlsx,.xls"
+        accept=".xlsx,.xls,.csv"
         className="hidden"
         onChange={handleFileImport}
       />

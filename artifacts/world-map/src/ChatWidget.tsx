@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { MessageCircle, Send, X } from "lucide-react";
 
-import { describeChange, destinationNames, getTravelEditor, resolveChanges, type TravelChange } from "./travelChanges";
+import { describeChange, destinationNames, getTravelEditor, mentionedNotes, resolveChanges, type TravelChange } from "./travelChanges";
 import { summarizeTravel } from "./travelSummary";
 
 interface Message {
@@ -72,12 +72,13 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
       const travelData = await fetch(`${base}/api/map-data`, { credentials: "include", cache: "no-store", signal: controller.signal })
         .then(async (r) => (r.ok ? `${summarizeTravel((await r.json()).data)}\n\nExact destination names:\n${destinationNames()}` : undefined))
         .catch(() => undefined);
+      const notes = mentionedNotes(history.slice(-10).filter((m) => m.role === "user").map((m) => m.content));
       const response = await fetch(`${base}/api/assistant/chat`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          travelData,
+          travelData: travelData && notes ? `${travelData}\n\nSaved notes for places the user named:\n${notes}` : travelData,
           messages: history.slice(-10).map(forModel),
         }),
         signal: controller.signal,
@@ -132,6 +133,12 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
       setError("Open your own map to apply changes.");
       return;
     }
+    // Never overwrite a note that was edited after this suggestion was made.
+    if (changes.some((c) => c.previousNote !== undefined && editor.getNote(c.list, c.id) !== c.previousNote)) {
+      setStatus(index, "cancelled");
+      setError("A note changed after this was suggested, so nothing was applied. Please ask again.");
+      return;
+    }
     setError(null);
     setStatus(index, "saving");
     editor.apply(changes);
@@ -157,7 +164,7 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
           <div aria-live="polite" aria-busy={busy} className="flex-1 space-y-3 overflow-y-auto p-4 text-sm">
             <p className="text-slate-400">
               {signedIn
-                ? "Ask about your travels or how to use this site. I can read and update your visited places, bucket list, years and visit counts, but not notes or photos. Nothing changes until you press Apply."
+                ? "Ask about your travels or how to use this site. I can read and update your visited places, bucket list, years, visit counts and trip notes, but not photos. To edit a note, name the place; only notes for places you name are sent to the assistant. Nothing changes until you press Apply."
                 : "Sign in to ask the travel assistant a question."}
             </p>
             {messages.map((m, i) => (
@@ -169,7 +176,12 @@ export default function ChatWidget({ signedIn }: { signedIn: boolean }) {
                 {m.proposal && (
                   <div className="mt-2 border-t border-slate-700 pt-2">
                     <ul className="max-h-40 list-disc overflow-y-auto pl-4">
-                      {m.proposal.changes.map((c, j) => <li key={j}>{describeChange(c)}</li>)}
+                      {m.proposal.changes.map((c, j) => (
+                        <li key={j}>
+                          {describeChange(c)}
+                          {c.previousNote && <span className="block text-amber-300">Replaces current note: “{c.previousNote}”</span>}
+                        </li>
+                      ))}
                     </ul>
                     {m.proposal.rejected.length > 0 && (
                       <p className="mt-1 text-amber-300">Skipped: {m.proposal.rejected.join("; ")}</p>

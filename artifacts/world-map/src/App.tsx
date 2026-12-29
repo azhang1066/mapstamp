@@ -525,13 +525,15 @@ function loadAllNotes(): Record<string, string> {
 }
 
 function NoteField({
-  category, locationId, isReadOnly, readOnlyValue, onSaved,
+  category, locationId, isReadOnly, readOnlyValue, onSaved, revision,
 }: {
   category: PhotoCategory;
   locationId: string;
   isReadOnly: boolean;
   readOnlyValue?: string;
   onSaved?: (cat: PhotoCategory, id: string, text: string) => void;
+  /** Changes whenever any note is saved, so an open field reloads. */
+  revision?: unknown;
 }) {
   const noteFieldId = useId();
   const initial = isReadOnly ? (readOnlyValue ?? "") : loadNote(category, locationId);
@@ -544,7 +546,7 @@ function NoteField({
     const v = isReadOnly ? (readOnlyValue ?? "") : loadNote(category, locationId);
     setText(v);
     lastSavedRef.current = v;
-  }, [category, locationId, isReadOnly, readOnlyValue]);
+  }, [category, locationId, isReadOnly, readOnlyValue, revision]);
 
   useEffect(() => {
     const ta = taRef.current;
@@ -2444,6 +2446,7 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
       ca_provinces: [setVisitedProvinces, setBucketProvinces, setProvinceDetail],
       tcc: [setTccVisited, setTccBucket, setTccDetail],
     } as const;
+    const noteCategories = { countries: "country", us_states: "state", ca_provinces: "province", tcc: "tcc" } as const;
     const withId = (id: string, present: boolean) => (prev: Set<string>) => {
       const next = new Set(prev);
       if (present) next.add(id); else next.delete(id);
@@ -2451,9 +2454,12 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
     };
     return registerTravelEditor({
       apply: (changes: TravelChange[]) => {
-        for (const { list, action, id, details } of changes) {
+        for (const { list, action, id, details, note } of changes) {
           const [setVisited, setBucket, setDetail] = lists[list];
-          if (action === "mark_visited") {
+          if (action === "set_note" || action === "delete_note") {
+            saveNote(noteCategories[list], id, note ?? "");
+            handleNoteSaved(noteCategories[list], id, note ?? "");
+          } else if (action === "mark_visited") {
             setVisited(withId(id, true));
             setBucket(withId(id, false));
             if (Object.keys(details).length > 0) setDetail(id, details);
@@ -2467,8 +2473,9 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
         }
       },
       save: () => syncBeforeCompareRef.current(),
+      getNote: (list, id) => loadNote(noteCategories[list], id),
     });
-  }, [isAuthenticated, isReadOnly]);
+  }, [isAuthenticated, isReadOnly, handleNoteSaved]);
 
   const handleFileImport = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -2989,7 +2996,7 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
                         {isVisited && <VisitDetailsPanel locationId={selectedTcc.name} category="tcc" isReadOnly={isReadOnly} isAuthenticated={isAuthenticated} details={tccDetails[selectedTcc.name]} onUpdate={setTccDetail} />}
                       </>
                     )}
-                    <NoteField category="tcc" locationId={selectedTcc.name} isReadOnly={isReadOnly} readOnlyValue={getReadOnlyNote("tcc", selectedTcc.name)} onSaved={handleNoteSaved} />
+                    <NoteField category="tcc" locationId={selectedTcc.name} isReadOnly={isReadOnly} readOnlyValue={getReadOnlyNote("tcc", selectedTcc.name)} onSaved={handleNoteSaved} revision={notesIndex} />
                   </>
                 );
               })()}
@@ -3130,7 +3137,7 @@ export default function App({ authUser, isAuthenticated, onLogin, onLogout, onOp
                 const isCountry = selected.key.startsWith("country-");
                 const isState = selected.key.startsWith("state-");
                 const cat: PhotoCategory = isCountry ? "country" : isState ? "state" : "province";
-                return <NoteField category={cat} locationId={rawId} isReadOnly={isReadOnly} readOnlyValue={getReadOnlyNote(cat, rawId)} onSaved={handleNoteSaved} />;
+                return <NoteField category={cat} locationId={rawId} isReadOnly={isReadOnly} readOnlyValue={getReadOnlyNote(cat, rawId)} onSaved={handleNoteSaved} revision={notesIndex} />;
               })()}
             </div>
           ) : mapMode === "tcc" ? (

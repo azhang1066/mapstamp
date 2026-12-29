@@ -3,7 +3,7 @@ import { TCC_DATA } from "./tccData";
 
 interface Details { firstYear?: number; lastYear?: number; timesVisited?: number }
 
-// Only these fields are read. Notes and photos are never sent to the assistant.
+// Only these fields are read; see mentionedNotes in travelChanges.ts for notes.
 const LISTS = [
   { label: "Countries", visited: "visitedCountries", bucket: "bucketCountries", details: "countryDetails", names: COUNTRY_DATA, total: Object.keys(COUNTRY_DATA).length },
   { label: "U.S. states", visited: "visitedStates", bucket: "bucketStates", details: "stateDetails", names: US_STATE_DATA, total: Object.keys(US_STATE_DATA).length },

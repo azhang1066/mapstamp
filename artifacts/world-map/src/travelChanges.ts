@@ -22,7 +22,14 @@ const ACTIONS = {
   unmark_visited: "Remove from visited",
   add_to_bucket_list: "Add to bucket list",
   remove_from_bucket_list: "Remove from bucket list",
+  set_note: "Note",
+  delete_note: "Delete note",
 };
+
+// Same limit as the note field on the map.
+const MAX_NOTE_LENGTH = 280;
+// Keeps the request within the server's size limit.
+const MAX_SHARED_NOTES = 30;
 
 export type TravelList = keyof typeof LISTS;
 
@@ -32,6 +39,10 @@ export interface TravelChange {
   id: string;
   name: string;
   details: { firstYear?: number; lastYear?: number; timesVisited?: number };
+  /** New text for set_note. */
+  note?: string;
+  /** The saved note when a note change was proposed; "" if there was none. */
+  previousNote?: string;
 }
 
 /** The exact names the assistant should use. */
@@ -39,6 +50,25 @@ export const destinationNames = () =>
   Object.values(LISTS)
     .map((list) => `${list.label}: ${[...list.names.values()].map((d) => d.name).join("; ")}`)
     .join("\n");
+
+/**
+ * Saved notes for the destinations the user has named in their messages. Other
+ * notes are never sent to the assistant.
+ */
+export function mentionedNotes(userMessages: string[]): string {
+  if (!editor) return "";
+  const text = ` ${normalize(userMessages.join("\n")).replace(/[^\p{L}\p{N}]+/gu, " ")} `;
+  const lines: string[] = [];
+  for (const [list, { label, names }] of Object.entries(LISTS)) {
+    for (const [key, { id, name }] of names) {
+      if (!text.includes(` ${key.replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `)) continue;
+      const note = editor.getNote(list as TravelList, id);
+      if (note) lines.push(`${name} (${label}): ${JSON.stringify(note)}`);
+      else lines.push(`${name} (${label}): no note`);
+    }
+  }
+  return lines.slice(0, MAX_SHARED_NOTES).join("\n");
+}
 
 export function resolveChanges(raw: unknown[]): { changes: TravelChange[]; rejected: string[] } {
   const changes: TravelChange[] = [];
@@ -65,13 +95,24 @@ export function resolveChanges(raw: unknown[]): { changes: TravelChange[]; rejec
         else valid = false;
       }
     }
-    if (valid) changes.push({ list, action, ...found, details });
+    if (action === "set_note" || action === "delete_note") {
+      const previousNote = editor?.getNote(list, found.id);
+      const note = typeof c.note === "string" ? c.note.trim() : "";
+      const problem =
+        previousNote === undefined ? "open your own map to change notes"
+        : changes.some((o) => o.list === list && o.id === found.id && o.previousNote !== undefined) ? "only one note change at a time"
+        : action === "delete_note" && !previousNote ? "there is no note to delete"
+        : action === "set_note" && (!note || note.length > MAX_NOTE_LENGTH) ? `notes must be 1–${MAX_NOTE_LENGTH} characters`
+        : null;
+      if (problem) rejected.push(`${found.name} (${problem})`);
+      else changes.push({ list, action, ...found, details, previousNote, ...(action === "set_note" && { note }) });
+    } else if (valid) changes.push({ list, action, ...found, details });
     else rejected.push(`${found.name} (years must be 1950–${currentYear}, visits 1–10)`);
   }
   return { changes, rejected };
 }
 
-export function describeChange({ list, action, name, details }: TravelChange): string {
+export function describeChange({ list, action, name, details, note }: TravelChange): string {
   const facts = [
     details.firstYear && `first visit ${details.firstYear}`,
     details.lastYear && `latest visit ${details.lastYear}`,
@@ -82,6 +123,8 @@ export function describeChange({ list, action, name, details }: TravelChange): s
     action === "add_to_bucket_list" ? " (if visited, this replaces that record and its years)"
     : action === "unmark_visited" ? " (deletes its visit years and count)"
     : "";
+  const place = `${name}${list === "tcc" ? " (TCC)" : ""}`;
+  if (action === "set_note") return `${ACTIONS[action]} for ${place}: “${note}”`;
   return `${ACTIONS[action]}: ${name}${list === "tcc" ? " (TCC)" : ""}${facts ? `, ${facts}` : ""}${effect}`;
 }
 
@@ -90,6 +133,7 @@ export interface TravelEditor {
   apply: (changes: TravelChange[]) => void;
   /** Flushes pending edits; resolves false if the save failed. */
   save: () => Promise<boolean>;
+  getNote: (list: TravelList, id: string) => string;
 }
 
 let editor: TravelEditor | null = null;
